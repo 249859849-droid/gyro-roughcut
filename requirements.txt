@@ -1,0 +1,3 @@
+numpy>=1.20
+# 仅剪映草稿直写版（jianying_gyro_roughcut.py）需要
+pycryptodome>=3.18
