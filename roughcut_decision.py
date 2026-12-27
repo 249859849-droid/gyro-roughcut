@@ -2,6 +2,8 @@
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
+from gyro_i18n import T
+
 DEFAULTS = dict(
     smooth_s=0.45,
     thr_in=2.2,            # 进入运镜净角速度 (deg/s)
@@ -111,7 +113,7 @@ def decide_primary_segment(sig, cfg=None):
 
     if dur <= c["min_ok_len"]:
         return dict(in_s=0.0, out_s=round(dur, 4), category="too_short",
-                    confidence=0.4, reason="源片段本身极短原样保留")
+                    confidence=0.4, reason=T("源片段本身极短原样保留", "Very short clip; kept as-is"))
 
     bad_q = _dilate((ir > c["inst_max"]) | (sh > c["shake_max"]), int(round(0.2 * fps)))
 
@@ -231,7 +233,8 @@ def decide_primary_segment(sig, cfg=None):
             return dict(
                 in_s=cs, out_s=ce, category="motion",
                 confidence=round(conf, 2),
-                reason=f"运镜块{best['raw_s']:.1f}~{best['raw_e']:.1f}s往内收(净转{best['mean_nr']:.1f}°/s,抖{best['mean_sh']:.2f})",
+                reason=T(f"运镜块{best['raw_s']:.1f}~{best['raw_e']:.1f}s往内收(净转{best['mean_nr']:.1f}°/s,抖{best['mean_sh']:.2f})",
+                     f"Motion block {best['raw_s']:.1f}~{best['raw_e']:.1f}s inset (net rate {best['mean_nr']:.1f} deg/s, shake {best['mean_sh']:.2f})"),
             )
 
     m0 = t >= dur * 0.2
@@ -248,7 +251,7 @@ def decide_primary_segment(sig, cfg=None):
         if want_len >= 1.8:
             cs, ce = _pick_calmest_window(t, hs, he, want_len, sh, ir, nr, fps)
             return dict(in_s=round(cs, 4), out_s=round(ce, 4), category="static",
-                        confidence=0.55, reason=f"定机位保留中段平稳部分(净转{med_nr:.2f}°/s)")
+                        confidence=0.55, reason=T(f"定机位保留中段平稳部分(净转{med_nr:.2f}°/s)", f"Static shot: kept calmest middle part (net rate {med_nr:.2f} deg/s)"))
 
     want_len = min(2.8, max(1.5, dur * 0.4))
     hs = max(c["head_margin"], dur * 0.05)
@@ -256,4 +259,5 @@ def decide_primary_segment(sig, cfg=None):
     want_len = min(want_len, max(1.0, he - hs))
     cs, ce = _pick_calmest_window(t, hs, he, want_len, sh, ir, nr, fps)
     return dict(in_s=round(cs, 4), out_s=round(ce, 4), category="shaky_review",
-                confidence=0.1, reason=f"【需人工复核】全程偏抖/甩镜，暂留最稳{ce-cs:.1f}s(抖{med_sh:.2f})")
+                confidence=0.1, reason=T(f"【需人工复核】全程偏抖/甩镜，暂留最稳{ce-cs:.1f}s(抖{med_sh:.2f})",
+                         f"[REVIEW NEEDED] Mostly shaky/whip-pan; kept calmest {ce-cs:.1f}s (shake {med_sh:.2f})"))

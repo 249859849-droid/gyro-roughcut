@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""陀螺仪极速初剪独立程序（Sony 机内 rtmd，不经过大模型，不解码视频画面）
+"""GyroRoughCut: fast auto rough-cut from Sony in-body gyro (rtmd) metadata.
+Sony 机内陀螺仪（rtmd）极速初剪独立程序（不解码视频画面、零渲染、零重编码、不经过大模型）。
+
+Usage (English):  python3 gyro_roughcut.py --lang en --dry-run
+Language:         --lang en | --lang zh (auto-detects GYRO_LANG or system locale)
+
+中文用法：
 
 用法：
   python3 gyro_roughcut.py                        # 直接初剪当前达芬奇时间线 -> 新建初剪时间线（推荐）
@@ -31,6 +37,9 @@ sys.path.insert(0, HERE)
 
 from rtmd_gyro import extract_motion_signals          # noqa: E402
 from roughcut_decision import decide_primary_segment  # noqa: E402
+from gyro_i18n import T, set_lang, detect_lang, get_lang  # noqa: E402
+
+set_lang(detect_lang())
 
 
 # ---------------------------------------------------------------------------
@@ -88,18 +97,22 @@ def connect_resolve():
     try:
         import DaVinciResolveScript as dvr
     except ImportError as e:
-        raise RuntimeError(
+        raise RuntimeError(T(
             f"找不到达芬奇 Python 接口模块（请确认 DaVinci Resolve 已安装在本机）。\n"
             f"  当前探测：RESOLVE_SCRIPT_API={api_dir}\n"
             f"            RESOLVE_SCRIPT_LIB={lib_path}\n"
-            f"若安装在其他位置，请手动设置这两个环境变量后重试。原始错误：{e}"
-        )
+            f"若安装在其他位置，请手动设置这两个环境变量后重试。原始错误：{e}",
+            f"DaVinci Resolve Python API module not found (please make sure DaVinci Resolve is installed).\n"
+            f"  Probed RESOLVE_SCRIPT_API={api_dir}\n"
+            f"        RESOLVE_SCRIPT_LIB={lib_path}\n"
+            f"If Resolve is installed elsewhere, set these two environment variables and retry. Original error: {e}"
+        ))
     resolve = dvr.scriptapp("Resolve")
     if not resolve:
-        raise RuntimeError("连不上达芬奇：请确认 DaVinci Resolve 正在运行，并打开了一个项目。")
+        raise RuntimeError(T("连不上达芬奇：请确认 DaVinci Resolve 正在运行，并打开了一个项目。", "Cannot connect to DaVinci Resolve: make sure Resolve is running and a project is open."))
     proj = resolve.GetProjectManager().GetCurrentProject()
     if not proj:
-        raise RuntimeError("达芬奇当前没有打开的项目，请先打开项目和时间线。")
+        raise RuntimeError(T("达芬奇当前没有打开的项目，请先打开项目和时间线。", "No project is open in DaVinci Resolve; please open a project and a timeline first."))
     return resolve, proj
 
 
@@ -132,20 +145,19 @@ def analyze_timeline_item(info, cfg, fps_override=None):
 
     if not path or not os.path.exists(path):
         out["category"] = "missing_file"
-        out["reason"] = f"找不到源文件：{path}"
+        out["reason"] = T(f"找不到源文件：{path}", f"Source file not found: {path}")
         out["ok"] = True
         return out
 
     sig = extract_motion_signals(path, t0, t1, fps=src_fps if fps_override is None else fps_override)
     if sig is None:
-        # No gyro metadata (non-Sony or S&Q clip): keep inner portion conservatively, never trim outside
+        # No gyro motion data (non-Sony or modes like 4K120 without IMU samples):
+        # strictly keep original in/out range (never silently trim head/tail).
         dur = t1 - t0
-        pad_h = min(0.5, dur * 0.1)
-        pad_t = min(0.5, dur * 0.1)
         out["category"] = "no_gyro"
-        out["reason"] = "素材内无陀螺仪元数据，保守掐头去尾0.5s保留"
+        out["reason"] = T("素材内无有效陀螺仪运动数据，保持原长不裁", "No gyro motion data in clip; kept original length")
         out["confidence"] = 0.2
-        cs, ce = pad_h, max(pad_h + 0.1, dur - pad_t)
+        cs, ce = 0.0, dur
     else:
         dec = decide_primary_segment(sig, cfg)
         cs, ce = dec["in_s"], dec["out_s"]
@@ -187,7 +199,10 @@ def analyze_folder(folder, cfg, workers=4, src_fps=59.94):
     )
     entries = []
     for f in files:
-        res = open_rtmd_index(f)
+        try:
+            res = open_rtmd_index(f)
+        except Exception:
+            res = None
         if res:
             fd, _, _, starts, fe = res
             os.close(fd)
@@ -214,25 +229,43 @@ def analyze_folder(folder, cfg, workers=4, src_fps=59.94):
 def write_csv(results, orig_dur_total, out_dir=None):
     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     desktop = os.path.expanduser("~/Desktop")
-    target_dir = desktop if os.path.isdir(desktop) else HERE
-    csv_path = os.path.join(target_dir, f"陀螺仪初剪报告_{ts}.csv")
+    target_dir = out_dir if out_dir else (desktop if os.path.isdir(desktop) else HERE)
+    en = get_lang() == "en"
+    csv_path = os.path.join(target_dir, f"gyro_roughcut_report_{ts}.csv" if en else f"陀螺仪初剪报告_{ts}.csv")
 
-    cat_names = {
-        "motion": "运镜保留",
-        "static": "定机位",
-        "shaky_review": "需人工复核",
-        "no_gyro": "无陀螺仪",
-        "missing_file": "文件丢失",
-        "too_short": "极短原样保留",
-        "error": "错误",
-    }
-    with open(csv_path, "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.writer(f)
-        w.writerow([
+    if en:
+        cat_names = {
+            "motion": "Motion (kept)",
+            "static": "Static / locked-off",
+            "shaky_review": "Shaky - review",
+            "no_gyro": "No gyro data (untrimmed)",
+            "missing_file": "Missing file",
+            "too_short": "Too short (kept as-is)",
+            "error": "Error",
+        }
+        headers = [
+            "Index", "Clip name", "Original span (s)", "Orig source in (frame)", "Orig source out (frame, excl.)",
+            "New source in (frame)", "New source out (frame, excl.)", "New clip length (s)", "Head trim (s)", "Tail trim (s)",
+            "Category", "Confidence (0-1)", "Decision reason", "Source file path",
+        ]
+    else:
+        cat_names = {
+            "motion": "运镜保留",
+            "static": "定机位",
+            "shaky_review": "需人工复核",
+            "no_gyro": "无陀螺仪",
+            "missing_file": "文件丢失",
+            "too_short": "极短原样保留",
+            "error": "错误",
+        }
+        headers = [
             "序号", "素材名", "原片段时长(s)", "源原入点帧", "源原出点帧(不含)",
             "新源入点帧", "新源出点帧(不含)", "新片段时长(s)", "掐头(s)", "去尾(s)",
             "类别", "置信度(0~1)", "判定依据", "源文件路径",
-        ])
+        ]
+    with open(csv_path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(headers)
         for r in results:
             orig_span_s = (r["src_e_frame"] - r["src_s_frame"]) / r["src_fps"]
             tail_trim_s = max(0.0, orig_span_s - r["new_out_s"])
@@ -257,7 +290,7 @@ def build_compact_timeline(proj, orig_tl, results, name):
     orig_start = orig_tl.GetStartFrame()
     new_tl = mp.CreateEmptyTimeline(name)
     if not new_tl:
-        raise RuntimeError("创建新时间线失败")
+        raise RuntimeError(T("创建新时间线失败", "Failed to create new timeline"))
     proj.SetCurrentTimeline(new_tl)
 
     # Match timeline frame rate setting to source/original timeline
@@ -300,7 +333,7 @@ def build_compact_timeline(proj, orig_tl, results, name):
     if batch:
         ok = mp.AppendToTimeline(batch)
         if not ok:
-            raise RuntimeError("AppendToTimeline 批量插入片段返回失败")
+            raise RuntimeError(T("AppendToTimeline 批量插入片段返回失败", "AppendToTimeline failed while inserting clips"))
     return new_tl
 
 
@@ -310,8 +343,8 @@ def build_inplace_copy(proj, orig_tl, results):
     orig_name = orig_tl.GetName()
     dup = orig_tl.DuplicateTimeline()
     if not dup:
-        raise RuntimeError("DuplicateTimeline 失败")
-    dup.SetName(f"{orig_name}_陀螺仪初剪_原位")
+        raise RuntimeError(T("DuplicateTimeline 失败", "DuplicateTimeline failed"))
+    dup.SetName(orig_name + "_" + T("陀螺仪初剪", "gyro_roughcut") + "_" + T("原位", "inplace"))
     proj.SetCurrentTimeline(dup)
 
     # Map results back to duplicated items in track order by index + source range matching
@@ -451,7 +484,9 @@ def _xml_pathurl(p):
     return "file://localhost" + urllib.parse.quote(p, safe="/:")
 
 
-def write_fcp7_xml(results, fps, project_name="陀螺仪初剪", with_audio=True):
+def write_fcp7_xml(results, fps, project_name=None, with_audio=True):
+    if project_name is None:
+        project_name = T("陀螺仪初剪", "gyro_roughcut")
     """
     写 FCP7 xmeml（达芬奇「文件 → 导入 → 时间线」、Premiere、Final Cut Pro 都能直接导入）。
     - 每段 clipitem 自带完整 <file>（含 pathurl / 帧率 / 时长），导入即认素材，不依赖媒体池匹配。
@@ -612,22 +647,31 @@ def write_fcp7_xml(results, fps, project_name="陀螺仪初剪", with_audio=True
 # ---------------------------------------------------------------------------
 
 def main():
-    ap = argparse.ArgumentParser(description="Sony 机内陀螺仪（rtmd）极速初剪（不解码视频）")
+    set_lang(detect_lang(sys.argv))
+    ap = argparse.ArgumentParser(description=T(
+        "Sony 机内陀螺仪（rtmd）极速初剪（不解码视频）",
+        "Sony in-body gyroscope (rtmd) ultra-fast rough cut (zero video decoding, zero rendering, offline)"))
+    ap.add_argument("--lang", choices=["zh", "en"], default=None,
+                    help=T("输出语言：zh=中文，en=英文（默认读取 GYRO_LANG 环境变量或系统语言）",
+                           "Output language: zh=Chinese, en=English (defaults to GYRO_LANG or system locale)"))
     ap.add_argument("--mode", choices=["trim_backup", "new_compact", "inplace_copy", "inplace"], default="trim_backup",
-                    help="trim_backup=先自动备份当前时间线，再直接原地裁短当前时间线(默认，最常用)；new_compact=新建紧凑初剪时间线(不动原片)；inplace_copy=复制时间线在副本上裁短")
-    ap.add_argument("--dry-run", action="store_true", help="只分析并出 CSV 报告，完全不修改达芬奇")
-    ap.add_argument("--yes", action="store_true", help="确认执行非 dry-run 操作（命令行非交互调用时需要）")
-    ap.add_argument("--folder", type=str, default="", help="指定素材文件夹离线分析（不连接达芬奇时间线）")
-    ap.add_argument("--workers", type=int, default=2, help="并行读取陀螺仪线程数，默认2（机械硬盘寻道最优）")
-    ap.add_argument("--lead-in", type=float, default=0.6, help="运镜开始后入点往里走的秒数（默认0.6）")
-    ap.add_argument("--tail-out", type=float, default=0.5, help="运镜结束前出点提前的秒数（默认0.5）")
-    ap.add_argument("--max-len", type=float, default=6.0, help="单段最长保留秒数（默认6.0）")
-    ap.add_argument("--min-len", type=float, default=2.0, help="单段最短保留秒数（默认2.0）")
-    ap.add_argument("--thr-in", type=float, default=2.2, help="进入运镜净角速度阈值 deg/s（默认2.2）")
-    ap.add_argument("--thr-out", type=float, default=1.5, help="退出运镜净角速度阈值 deg/s（默认1.5）")
-    ap.add_argument("--track", type=int, default=1, help="视频轨道号，默认 1 (V1)")
-    ap.add_argument("--xml-only", action="store_true", help="只导出 FCP7 xmeml 初剪 XML（不修改达芬奇时间线）")
+                    help=T("trim_backup=先自动备份当前时间线，再直接原地裁短当前时间线(默认，最常用)；new_compact=新建紧凑初剪时间线(不动原片)；inplace_copy=复制时间线在副本上裁短",
+                           "trim_backup=duplicate current timeline as a backup, then trim it in place (default, recommended); new_compact=build a new compact timeline (original untouched); inplace_copy=duplicate timeline and trim the copy in place (keeps clip positions / BGM sync)"))
+    ap.add_argument("--dry-run", action="store_true", help=T("只分析并出 CSV 报告，完全不修改达芬奇", "Analyze only and write a CSV report; never modify Resolve timelines"))
+    ap.add_argument("--yes", action="store_true", help=T("确认执行非 dry-run 操作（命令行非交互调用时需要）", "Confirm non-dry-run writes (required for non-interactive CLI use)"))
+    ap.add_argument("--folder", type=str, default="", help=T("指定素材文件夹离线分析（不连接达芬奇时间线）", "Analyze a footage folder offline (does not connect to a Resolve timeline)"))
+    ap.add_argument("--workers", type=int, default=2, help=T("并行读取陀螺仪线程数，默认2（机械硬盘寻道最优）", "Parallel threads for gyro reading, default 2 (best for HDD seek patterns)"))
+    ap.add_argument("--lead-in", type=float, default=0.6, help=T("运镜开始后入点往里走的秒数（默认0.6）", "Seconds to inset the in-point after motion starts (default 0.6)"))
+    ap.add_argument("--tail-out", type=float, default=0.5, help=T("运镜结束前出点提前的秒数（默认0.5）", "Seconds to advance the out-point before motion ends (default 0.5)"))
+    ap.add_argument("--max-len", type=float, default=6.0, help=T("单段最长保留秒数（默认6.0）", "Maximum kept length per clip in seconds (default 6.0)"))
+    ap.add_argument("--min-len", type=float, default=2.0, help=T("单段最短保留秒数（默认2.0）", "Minimum candidate segment length in seconds (default 2.0)"))
+    ap.add_argument("--thr-in", type=float, default=2.2, help=T("进入运镜净角速度阈值 deg/s（默认2.2）", "Net angular rate threshold (deg/s) to enter motion (default 2.2)"))
+    ap.add_argument("--thr-out", type=float, default=1.5, help=T("退出运镜净角速度阈值 deg/s（默认1.5）", "Net angular rate threshold (deg/s) to exit motion (default 1.5)"))
+    ap.add_argument("--track", type=int, default=1, help=T("视频轨道号，默认 1 (V1)", "Video track number, default 1 (V1)"))
+    ap.add_argument("--xml-only", action="store_true", help=T("只导出 FCP7 xmeml 初剪 XML（不修改达芬奇时间线）", "Export an FCP7 xmeml XML only (does not modify Resolve timelines; importable into Resolve / Premiere Pro / Final Cut Pro)"))
     args = ap.parse_args()
+    if args.lang:
+        set_lang(args.lang)
 
     cfg = dict(
         lead_in=args.lead_in, tail_out=args.tail_out,
@@ -636,7 +680,8 @@ def main():
     )
 
     print("=" * 72)
-    print("  Sony 机内陀螺仪（rtmd）极速初剪（直接读元数据，不解码视频，不经过大模型）")
+    print(T("  Sony 机内陀螺仪（rtmd）极速初剪（直接读元数据，不解码视频，不经过大模型）",
+            "  GyroRoughCut: Sony rtmd gyroscope auto rough cut (metadata-only, zero video decode, no AI)"))
     print("=" * 72)
 
     proj = orig_tl = mp = None
@@ -646,16 +691,18 @@ def main():
         try:
             resolve, proj = connect_resolve()
         except Exception as e:
-            print(f"[连接失败] {e}")
+            print(T(f"[连接失败] {e}", f"[Connection failed] {e}"))
             sys.exit(2)
         mp = proj.GetMediaPool()
         orig_tl = proj.GetCurrentTimeline()
         if not orig_tl:
-            print("[错误] 当前没有打开的达芬奇时间线。请先在达芬奇里点开一条时间线再运行。")
+            print(T("[错误] 当前没有打开的达芬奇时间线。请先在达芬奇里点开一条时间线再运行。",
+                    "[Error] No active DaVinci Resolve timeline. Open a timeline in Resolve and run again."))
             sys.exit(2)
         orig_start = orig_tl.GetStartFrame()
         items = orig_tl.GetItemListInTrack("video", args.track) or []
-        print(f"已连接达芬奇 → 项目「{proj.GetName()}」→ 时间线「{orig_tl.GetName()}」（V{args.track} 共 {len(items)} 段）")
+        print(T(f"已连接达芬奇 → 项目「{proj.GetName()}」→ 时间线「{orig_tl.GetName()}」（V{args.track} 共 {len(items)} 段）",
+                f"Connected to Resolve -> Project '{proj.GetName()}' -> Timeline '{orig_tl.GetName()}' (V{args.track}, {len(items)} clips)"))
 
         entries = []
         for idx, it in enumerate(items, 1):
@@ -674,25 +721,31 @@ def main():
                 tl_start=ts, tl_end=te,
             ))
 
-        # 安全防护：检测时间线是否已经被初剪过（防止二次裁短）
-        # dry-run / xml-only 是只读模式，不写入时间线，只警告不拦截
+        # Safety guard: detect an already-trimmed timeline to prevent compounding cuts
         read_only = bool(args.dry_run or args.xml_only)
         already, n_tr, n_tot = detect_already_trimmed(entries)
         if already:
             print("\n" + "!" * 72)
-            print(f"[⚠️  提示] 这条时间线看起来已经初剪过了：{n_tr}/{n_tot} 段的入出点已离开素材首尾。")
+            print(T(f"[⚠️  提示] 这条时间线看起来已经初剪过了：{n_tr}/{n_tot} 段的入出点已离开素材首尾。",
+                    f"[WARNING] This timeline appears to be already trimmed: {n_tr}/{n_tot} clips have source in/out points away from original bounds."))
             if read_only:
-                print("  当前是只读模式，不会修改时间线。但注意：此时算出的结果是在已剪基础上再收一次，")
-                print("  不代表从原始素材重剪的效果。要重新初剪请先切回未剪的备份时间线。")
+                print(T("  当前是只读模式，不会修改时间线。但注意：此时算出的结果是在已剪基础上再收一次，",
+                        "  Read-only mode: timeline will not be modified. However, analysis runs on the current trimmed ranges,"))
+                print(T("  不代表从原始素材重剪的效果。要重新初剪请先切回未剪的备份时间线。",
+                        "  not on full raw clips. Switch back to the original backup timeline to re-cut from scratch."))
                 print("!" * 72)
             else:
-                print("  再跑一次会在现有基础上继续往里裁，素材会被越剪越短。")
-                print("  正确做法：先切到未剪的原始备份时间线，再运行本程序。")
+                print(T("  再跑一次会在现有基础上继续往里裁，素材会被越剪越短。",
+                        "  Running again would trim inside the already-trimmed ranges and make clips progressively shorter."))
+                print(T("  正确做法：先切到未剪的原始备份时间线，再运行本程序。",
+                        "  Recommended: switch to the untrimmed original backup timeline in Resolve first, then run."))
                 print("!" * 72)
                 if args.yes:
-                    print("  已带 --yes，继续执行（结果不可逆，请确认你有备份）。")
+                    print(T("  已带 --yes，继续执行（结果不可逆，请确认你有备份）。",
+                            "  --yes was supplied; continuing anyway (make sure you have a backup)."))
                 else:
-                    print("  已中止。若确认要继续，请加 --yes 参数，或先切回未剪备份时间线。")
+                    print(T("  已中止。若确认要继续，请加 --yes 参数，或先切回未剪备份时间线。",
+                            "  Aborted. Pass --yes to force, or switch back to an untrimmed backup timeline first."))
                     sys.exit(3)
         t_read0 = time.time()
         results = []
@@ -700,96 +753,110 @@ def main():
             for res in ex.map(lambda e: analyze_timeline_item(e, cfg), entries):
                 results.append(res)
                 if len(results) % 15 == 0 or len(results) == len(entries):
-                    print(f"  正在读取陀螺仪分析：{len(results)}/{len(entries)} 段（已用时 {time.time() - t_read0:.1f}s）...", flush=True)
+                    print(T(f"  正在读取陀螺仪分析：{len(results)}/{len(entries)} 段（已用时 {time.time() - t_read0:.1f}s）...",
+                            f"  Reading gyro & analyzing: {len(results)}/{len(entries)} clips (elapsed {time.time() - t_read0:.1f}s)..."), flush=True)
         t_analyze = time.time() - t_read0
         orig_dur = sum(r["orig_len_s"] for r in results)
     else:
-        print(f"离线文件夹模式：{args.folder}")
+        print(T(f"离线文件夹模式：{args.folder}", f"Offline folder mode: {args.folder}"))
         results, t_analyze = analyze_folder(args.folder, cfg, args.workers)
         orig_dur = sum(r["orig_len_s"] for r in results)
 
     csv_path, kept_total = write_csv(results, orig_dur)
     from collections import Counter
     cats = Counter(r["category"] for r in results)
-    cat_cn = {"motion": "运镜保留", "static": "定机位保留", "shaky_review": "需人工复核",
-              "no_gyro": "无陀螺仪", "missing_file": "文件丢失", "too_short": "极短保留"}
+    cat_labels = ({"motion": "Motion", "static": "Static", "shaky_review": "Shaky (review)",
+                   "no_gyro": "No gyro (untrimmed)", "missing_file": "Missing file", "too_short": "Too short (kept)"}
+                  if get_lang() == "en" else
+                  {"motion": "运镜保留", "static": "定机位保留", "shaky_review": "需人工复核",
+                   "no_gyro": "无陀螺仪", "missing_file": "文件丢失", "too_short": "极短保留"})
 
-    print(f"\n[分析完成] 用时 {t_analyze:.2f} 秒")
-    print(f"  原始总时长：{orig_dur:.1f}s（{orig_dur/60:.1f} 分钟）")
-    print(f"  初剪后时长：{kept_total:.1f}s（{kept_total/60:.2f} 分钟），压缩到原来的 {kept_total/max(orig_dur,1e-6)*100:.1f}%")
-    cat_summary = "，".join(f"{cat_cn.get(k, k)} {v} 段" for k, v in cats.most_common())
-    print(f"  判定分布：{cat_summary}")
-    print(f"  CSV 明细报告已保存：{csv_path}")
+    print(T(f"\n[分析完成] 用时 {t_analyze:.2f} 秒", f"\n[Analysis complete] Finished in {t_analyze:.2f}s"))
+    print(T(f"  原始总时长：{orig_dur:.1f}s（{orig_dur/60:.1f} 分钟）",
+            f"  Original total span: {orig_dur:.1f}s ({orig_dur/60:.1f} min)"))
+    print(T(f"  初剪后时长：{kept_total:.1f}s（{kept_total/60:.2f} 分钟），压缩到原来的 {kept_total/max(orig_dur,1e-6)*100:.1f}%",
+            f"  Rough-cut duration:  {kept_total:.1f}s ({kept_total/60:.2f} min), {kept_total/max(orig_dur,1e-6)*100:.1f}% of original"))
+    cat_summary = ("; " if get_lang() == "en" else "，").join(f"{cat_labels.get(k, k)} {v}" for k, v in cats.most_common())
+    print(T(f"  判定分布：{cat_summary}", f"  Breakdown: {cat_summary}"))
+    print(T(f"  CSV 明细报告已保存：{csv_path}", f"  Detailed CSV report saved to: {csv_path}"))
 
     if args.dry_run:
-        print("\n[dry-run] 按你的设置未对达芬奇做任何修改。")
+        print(T("\n[dry-run] 按你的设置未对达芬奇做任何修改。", "\n[dry-run] Done. No changes were made to DaVinci Resolve."))
         return
 
     if args.xml_only:
-        # 只导出 XML，绝不碰达芬奇时间线
         tl_fps = 59.94
         if orig_tl is not None:
             try:
                 tl_fps = float(orig_tl.GetSetting("timelineFrameRate") or 59.94)
             except Exception:
                 tl_fps = 59.94
-        seq_name = f"{orig_tl.GetName()}_陀螺仪初剪" if orig_tl is not None else "陀螺仪初剪"
+        suffix = T("陀螺仪初剪", "gyro_roughcut")
+        seq_name = (orig_tl.GetName() + "_" + suffix) if orig_tl is not None else suffix
         try:
             xml_path, n_clips, total_f = write_fcp7_xml(results, fps=tl_fps, project_name=seq_name)
         except Exception as e:
-            print(f"\n[XML 导出失败] {e}")
+            print(T(f"\n[XML 导出失败] {e}", f"\n[XML export failed] {e}"))
             sys.exit(1)
-        print(f"\n[✅ 已导出初剪 XML] {xml_path}")
-        print(f"  共 {n_clips} 段，时间线总长 {total_f} 帧（{total_f / tl_fps:.1f} 秒 / {total_f / tl_fps / 60:.1f} 分钟）")
-        print("  导入方法：达芬奇 → 文件 → 导入 → 时间线，选这个 XML；导入后就是剪好入出点的时间线（含同步音频）。")
-        print("  Pr / FCP 也可以直接导入这个 FCP7 XML。达芬奇时间线本身没有被修改。")
+        print(T(f"\n[✅ 已导出初剪 XML] {xml_path}", f"\n[OK] Rough-cut XML exported: {xml_path}"))
+        print(T(f"  共 {n_clips} 段，时间线总长 {total_f} 帧（{total_f / tl_fps:.1f} 秒 / {total_f / tl_fps / 60:.1f} 分钟）",
+                f"  {n_clips} clips, total timeline length {total_f} frames ({total_f / tl_fps:.1f}s / {total_f / tl_fps / 60:.1f} min)"))
+        print(T("  导入方法：达芬奇 → 文件 → 导入 → 时间线，选这个 XML；导入后就是剪好入出点的时间线（含同步音频）。",
+                "  How to import: Resolve -> File -> Import -> Timeline... and select this XML (includes synced audio)."))
+        print(T("  Pr / FCP 也可以直接导入这个 FCP7 XML。达芬奇时间线本身没有被修改。",
+                "  Adobe Premiere Pro and Final Cut Pro can also import this FCP7 XML directly. Your Resolve timeline was not modified."))
         return
 
     if args.mode == "inplace" and not args.yes:
-        print("\n[安全拦截] 你指定了直接修改原时间线（--mode inplace）。为保护原素材，请改用默认的")
-        print("  new_compact（新建时间线）或 inplace_copy（复制后修改）。确需直接改原片请加 --yes。")
+        print(T("\n[安全拦截] 你指定了直接修改原时间线（--mode inplace）。为保护原素材，请改用默认的",
+                "\n[Safety stop] You chose --mode inplace, which edits the original timeline directly. For safety, use the default"))
+        print(T("  trim_backup（自动备份后初剪）或 inplace_copy（复制后修改）。确需直接改原片请加 --yes。",
+                "  trim_backup (auto-backup then trim) or inplace_copy. To force editing the original timeline, pass --yes."))
         return
 
     if proj is None:
-        print("\n[完成] 文件夹模式分析结束（未连接达芬奇时间线）。")
+        print(T("\n[完成] 文件夹模式分析结束（未连接达芬奇时间线）。", "\n[Done] Folder analysis complete (not connected to a Resolve timeline)."))
         return
 
     ts = datetime.datetime.now().strftime("%H%M%S")
     orig_name = orig_tl.GetName()
 
-    # Switch back to original timeline before building if needed, so user sees clear behavior
     t_b0 = time.time()
     if args.mode == "trim_backup":
-        # 1) 完整备份当前时间线（放在媒体池里，绝不动内容）
         bak = orig_tl.DuplicateTimeline()
         if bak:
-            bak.SetName(f"{orig_name}_原始备份_{ts}(未剪)")
-        # 切回原时间线进行操作
+            bak.SetName(f"{orig_name}_{T('原始备份', 'original_backup')}_{ts}({T('未剪', 'untrimmed')})")
         proj.SetCurrentTimeline(orig_tl)
         new_tl = build_inplace_direct(proj, orig_tl, results)
-        # 保存项目
         try:
             resolve_pm = connect_resolve()[0].GetProjectManager()
             resolve_pm.SaveProject()
         except Exception:
             pass
         v_items = new_tl.GetItemListInTrack("video", 1) or []
-        print(f"\n[✅ 已直接初剪当前时间线「{new_tl.GetName()}」]")
+        n_clips = len(v_items) if v_items else len(results)
+        print(T(f"\n[✅ 已直接初剪当前时间线「{new_tl.GetName()}」]", f"\n[OK] Trimmed current timeline in place: '{new_tl.GetName()}'"))
         if bak:
-            print(f"  原始未剪版本已完整备份为时间线：「{bak.GetName()}」（在左上角媒体池/时间线列表里）")
-        print(f"  115 段位置保持不变，没用的出入点已剪掉（空隙想拼紧可右键 Delete Gaps）。已自动保存项目。")
-        print(f"  裁剪写入耗时 {time.time() - t_b0:.2f} 秒。")
+            print(T(f"  原始未剪版本已完整备份为时间线：「{bak.GetName()}」（在左上角媒体池/时间线列表里）",
+                    f"  Untrimmed backup saved as timeline: '{bak.GetName()}' (in the Media Pool / timeline list)"))
+        print(T(f"  {n_clips} 段位置保持不变，没用的出入点已剪掉（空隙想拼紧可右键 Delete Gaps）。已自动保存项目。",
+                f"  {n_clips} clips kept their timeline positions with head/tail trimmed (right-click -> Delete Gaps to close gaps). Project auto-saved."))
+        print(T(f"  裁剪写入耗时 {time.time() - t_b0:.2f} 秒。", f"  Timeline trim write took {time.time() - t_b0:.2f}s."))
     elif args.mode == "new_compact":
-        new_name = f"{orig_name}_陀螺仪初剪_{ts}"
+        new_name = orig_name + "_" + T("陀螺仪初剪", "gyro_roughcut") + "_" + ts
         new_tl = build_compact_timeline(proj, orig_tl, results, new_name)
-        print(f"\n[达芬奇已生成] 新时间线「{new_name}」（紧凑排列，自动含同步音频；原时间线「{orig_name}」完全未动）。")
+        print(T(f"\n[达芬奇已生成] 新时间线「{new_name}」（紧凑排列，自动含同步音频；原时间线「{orig_name}」完全未动）。",
+                f"\n[Created] New compact timeline '{new_name}' (tightly packed with synced audio; original '{orig_name}' untouched)."))
     elif args.mode == "inplace_copy":
         new_tl = build_inplace_copy(proj, orig_tl, results)
-        print(f"\n[达芬奇已生成] 复制并原地裁短后的时间线「{new_tl.GetName()}」（保留原间距/BGM 对齐；原时间线未动）。")
+        print(T(f"\n[达芬奇已生成] 复制并原地裁短后的时间线「{new_tl.GetName()}」（保留原间距/BGM 对齐；原时间线未动）。",
+                f"\n[Created] Duplicated and trimmed timeline '{new_tl.GetName()}' (keeps original positions / BGM sync; original untouched)."))
     elif args.mode == "inplace":
         new_tl = build_inplace_direct(proj, orig_tl, results)
-        print(f"\n[达芬奇已直接修改] 原时间线「{new_tl.GetName()}」已原地裁短。按 Ctrl+Z (Cmd+Z) 可撤销。")
-    print(f"时间线写入耗时 {time.time() - t_b0:.2f} 秒。现在达芬奇已自动切换到这条新时间线，可直接播放检查。")
+        print(T(f"\n[达芬奇已直接修改] 原时间线「{new_tl.GetName()}」已原地裁短。按 Ctrl+Z (Cmd+Z) 可撤销。",
+                f"\n[Modified] Original timeline '{new_tl.GetName()}' trimmed in place. Press Ctrl+Z (Cmd+Z) to undo."))
+    print(T(f"时间线写入耗时 {time.time() - t_b0:.2f} 秒。现在达芬奇已自动切换到这条新时间线，可直接播放检查。",
+            f"Timeline write finished in {time.time() - t_b0:.2f}s. Resolve has switched to the result timeline; press Space to review."))
 
 
 if __name__ == "__main__":
