@@ -295,9 +295,7 @@ GyroRoughCut is **100% free and open source (MIT)** — no paywalls, no watermar
 
 - ⭐ Give it a **Star** on GitHub so more Sony gimbal shooters find it.
 - 🧪 Open an [Issue](https://github.com/249859849-droid/gyro-roughcut/issues) with your **camera model + resolution/frame rate + gyro hit rate** — real compatibility reports are equally valuable to the project.
-- ☕ If it saved you hours and you'd like to help cover the AI coding token bill (~300 million tokens burned while building it — voluntary, never required), scan the WeChat Pay QR code below or open **`donate-wechat.png` in the root of the ZIP** directly. Totally optional — no features are ever locked. If you don't have WeChat Pay, a ⭐ Star or a compatibility report in Issues is just as appreciated.
-
-![WeChat Pay QR Code](donate-wechat.png)
+- ☕ If it saved you hours and you'd like to help cover the AI coding token bill (~300 million tokens burned while building it — voluntary, never required), open **`donate-wechat.png` in the root of the ZIP or repository** directly. Totally optional — no features are ever locked. If you don't have WeChat Pay, a ⭐ Star or a compatibility report in Issues is just as appreciated.
 
 ## License
 

@@ -293,9 +293,7 @@ python3 src/jianying_gyro_roughcut.py "草稿名" --restore 20261228_093000 --ap
 
 - ⭐ 点个 **Star**，让更多用索尼拍活动 / Vlog 的朋友搜到它；
 - 🧪 在 [Issues](https://github.com/249859849-droid/gyro-roughcut/issues) 留下「相机型号 + 分辨率帧率 + 命中率」，真实的兼容反馈同样非常宝贵；
-- ☕ 想请作者喝杯咖啡、补贴开发烧掉的 Token 算力费（纯自愿）：微信赞赏码就在下面，也单独放在**压缩包根目录的 `donate-wechat.png`**——本地解压后直接双击这张图片即可扫码（用记事本打开 `.md` 看不到图片时，直接双击 PNG 最省事）。不打赏随便用、随便改。
-
-![微信赞赏码](donate-wechat.png)
+- ☕ 想请作者喝杯咖啡、补贴开发烧掉的 Token 算力费（纯自愿）：微信赞赏码单独放在**压缩包根目录的 `donate-wechat.png`**（仓库根目录也有同名文件）——解压后直接双击这张图片即可扫码。不打赏随便用、随便改。
 
 ## License
 
