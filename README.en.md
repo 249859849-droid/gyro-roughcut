@@ -1,6 +1,6 @@
 # GyroRoughCut
 
-**English** | [简体中文 README](README.md) · [Usage Guide](docs/USAGE.en.md) · [FAQ](docs/FAQ.en.md)
+**English** ｜ [简体中文](README.zh-CN.md) · [中文+英文同页版](README.md) · [Usage Guide](docs/USAGE.en.md) · [FAQ](docs/FAQ.en.md)
 
 ![GyroRoughCut banner](docs/banner.svg)
 
@@ -268,9 +268,9 @@ The most reliable manual reference is `.gyro_backup/manifest_<timestamp>.json`, 
 │   └── jianying_draft_crypto.py   # Local Jianying draft encryption/decryption
 ├── docs/                          # Guides, FAQ and support pages (English + Chinese)
 ├── examples/                      # Sample CSV report
-├── README.md                      # 中文 README（首页默认）
-├── README.en.md                   # English README (this page)
-└── README.zh-CN.md                # 中文说明（同首页）
+├── README.md                      # 首页说明：中文在前 + 英文在后
+├── README.zh-CN.md                # 纯中文版 README
+└── README.en.md                   # 纯英文版 English README
 ```
 
 **Developers: want non-Sony cameras?** Only the data-reading layer is brand-specific. Parse gyro data from GoPro GPMF / DJI `djmd` / etc. (for example via [telemetry-parser](https://github.com/AdrianEddy/telemetry-parser)) and feed angular-rate + shake signals into `src/roughcut_decision.py` — the decision and output layers are brand-agnostic. PRs welcome; see [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md).

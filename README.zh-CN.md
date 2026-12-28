@@ -1,6 +1,6 @@
 # GyroRoughCut
 
-**简体中文** | [English README](README.en.md) · [详细使用说明](docs/USAGE.md) · [常见问题 FAQ](docs/FAQ.md)
+**简体中文** ｜ [English](README.en.md) · [中英同页版](README.md) · [详细使用说明](docs/USAGE.md) · [常见问题 FAQ](docs/FAQ.md)
 
 ![GyroRoughCut banner](docs/banner.svg)
 
@@ -266,9 +266,9 @@ python3 src/jianying_gyro_roughcut.py "草稿名" --restore 20261228_093000 --ap
 │   └── jianying_draft_crypto.py   # 剪映草稿本地加解密
 ├── docs/                          # 详细说明 / FAQ / 支持说明（中英双语）
 ├── examples/                      # 脱敏示例报告
-├── README.md                      # 中文说明（本文件 / 首页默认）
-├── README.en.md                   # English README
-└── README.zh-CN.md                # 中文说明（同首页）
+├── README.md                      # 首页说明：中文在前 + 英文在后
+├── README.zh-CN.md                # 纯中文版 README
+└── README.en.md                   # 纯英文版 English README
 ```
 
 **开发者想扩展到非索尼相机？** 只需把其他品牌的陀螺仪数据解析出来（例如用 [telemetry-parser](https://github.com/AdrianEddy/telemetry-parser) 解 GoPro GPMF / DJI `djmd`），把角速度数组喂给 `src/roughcut_decision.py`，后面的判定与输出层都不用改。欢迎 PR，详见 [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md)。
