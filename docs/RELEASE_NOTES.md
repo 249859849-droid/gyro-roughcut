@@ -1,6 +1,6 @@
 # Release Notes / 发布说明
 
-## v1.1.2 — 赞赏码放到压缩包根目录 · 首页 README 直接展示
+## v1.1.2 — 剪映跨盘草稿识别与路径引导
 
 **English**
 - **Tip QR code right in the ZIP root:** the WeChat Pay tip QR code is now saved as a standard PNG image at `donate-wechat.png` in the root folder of the ZIP — double-click it locally to scan, no Markdown viewer or WebP support needed.
