@@ -1,5 +1,23 @@
 # Release Notes / 发布说明
 
+## v1.1.1 — 剪映跨盘草稿识别 · 找不到时路径引导 · 多时间线保护
+
+**English**
+- **Cross-drive & custom-folder draft auto-discovery:** now reads Jianying's own index files (`root_meta_info.json` and `draft_folder_mappings.json`) plus mounted external drives, not just `~/Movies`. Drafts relocated in Jianying Settings or on external disks are found automatically.
+- **Guided fallback when drafts aren't found:** the menu prints step-by-step instructions to locate your Jianying draft folder (Settings -> Draft location, right-click draft -> Open in folder, or drag the folder in). Shortcuts: `D` open default folder, `V` open external drives, `S` reprint guide, `Q` go back. Even when drafts ARE listed, you can drag in any other folder at any time.
+- **Drag once, remembered next time:** dropping a parent folder of drafts (e.g. `JianyingPro Drafts`) lists every draft inside and saves that folder to `~/.gyro_roughcut.json` for automatic discovery next run.
+- **Supports `draft_info.json` + multi-timeline safety:** handles both `draft_content.json` and `draft_info.json`. Only mirrors belonging to the target timeline (matched by `main_timeline_id` and timeline `id`) are written and restored — **sibling timelines inside `Timelines/<other-id>/` are never overwritten**. Pass/drag a specific `Timelines/<id>` folder to process that timeline only.
+- **Clearer prompts & cross-platform fixes:** all Jianying quit prompts now explicitly say "completely quit Jianying" (`完全退出剪映`); distinguishes "draft folder not found" from "encryption version not supported"; `numpy` no longer required just to list drafts or restore backups; `pycryptodome` missing message gives exact install command; Windows Jianying auto-quit/reopen supported via registry & standard install paths.
+
+**中文**
+- **跨盘 / 外置硬盘 / 自定义目录草稿自动识别**：新增读取剪映官方草稿索引（`root_meta_info.json` 和 `draft_folder_mappings.json`）以及已挂载外置硬盘常见目录，不再只搜系统盘默认目录——在剪映「设置 → 草稿位置」改到任何盘的草稿都能自动找出来。
+- **识别不到时一步步引导客户找草稿地址**：菜单自动给出查找草稿位置的具体步骤（剪映设置→全局设置→草稿位置、草稿列表右键打开所在文件夹、搜索草稿文件名、拖入文件夹），并提供 `D` 打开默认目录、`V` 打开外置硬盘、`S` 查看指南、`Q` 返回。就算列表里已经有几个草稿但「你要的那个不在里面」，也可以随时直接拖入草稿文件夹或总目录。
+- **拖一次，下次自动记住**：把装着草稿的总文件夹（如 `JianyingPro Drafts`）拖进窗口，程序自动列出里面的所有草稿供选择，并把该目录保存到 `~/.gyro_roughcut.json`，下次打开自动搜索。
+- **兼容 `draft_info.json` 并修复多时间线覆盖隐患**：同时支持 `draft_content.json` 和 `draft_info.json` 两种主文件。只备份、写回和还原「当前处理的这条时间线」自己的镜像文件，**绝不再把其他 `Timelines/<id>` 子时间线覆盖成主时间线的内容**（想剪某条子时间线，直接拖入它对应的 `Timelines/<id>` 目录即可）。
+- **提示更清晰、跨平台体验更稳**：所有剪映退出提示统一改为「完全退出剪映」（英文 `completely quit Jianying`）；严格区分「没找到草稿路径」与「剪映版本加密不支持」；没装 `numpy` 也能列出草稿和还原备份；缺 `pycryptodome` 时直接给出安装命令；Windows 支持自动结束并重新打开 `JianyingPro.exe`。
+
+---
+
 ## v1.1.0 — 极简双击版 · 中英双语统一菜单
 
 **English**

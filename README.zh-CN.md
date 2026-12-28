@@ -74,9 +74,12 @@
 2. 双击 **`Start/Mac.command`**（Windows 双击 **`Start/Windows.bat`**）：
    - 选 **`2`（剪映专业版）** 回车；
    - **第一次用先选 `1. 先试运行`**：只生成 CSV 报告，不改草稿，也不需要关剪映。确认报告里能读到你的陀螺仪数据后，再选 **`2. 正式粗剪`**；
-   - 窗口会按最近修改时间列出草稿：**直接回车剪最近那个，输入序号（如 `2`）回车剪指定那个，或者把草稿文件夹拖进窗口回车**；
-   - 正式写回前会请你确认（输入 `y`）。剪映如果开着，会问你是否帮你退出剪映；写完后 Mac 版会自动帮你重新打开剪映。
+   - 程序会按最近修改时间自动列出草稿：**直接回车剪最近那个，输入序号（如 `2`）回车剪指定那个，或者把草稿文件夹拖进窗口回车**；
+   - **草稿在别的盘 / 自定义目录没自动列出来？** 直接把它的草稿文件夹（或装着所有草稿的总文件夹，如 `JianyingPro Drafts`）拖进窗口回车即可——程序会自动列出里面的草稿供你挑，并**记住这个位置**（保存在 `~/.gyro_roughcut.json`），下次不用再拖。窗口里按 `D` 打开默认草稿目录、`V` 打开外置硬盘目录、`S` 查看「怎么在剪映里查草稿位置」的图文步骤、`Q` 返回；
+   - 正式写回前会请你确认（输入 `y`）。剪映如果开着，会问你是否帮你完全退出剪映；写完后会自动帮你重新打开剪映。
    - 万一写回后效果不满意：再双击运行选 `2` → `3. 还原草稿`，就能一键把草稿撤回写回前的样子（见下文「剪映草稿写坏了怎么还原」）。
+
+> **自动识别草稿的顺序（任何电脑通用）**：默认草稿目录 → 剪映自己的草稿索引 `root_meta_info.json` 和 `draft_folder_mappings.json`（自动带出外置硬盘/改位置后的草稿）→ 你曾经拖入并记住的目录（`~/.gyro_roughcut.json`）→ 已挂载外置硬盘常见目录 → 环境变量 `JIANYING_DRAFT_ROOTS` 或 `--draft-root`。同时兼容 `draft_content.json` 和 `draft_info.json` 两种主文件，只处理草稿的**主时间线**（也可拖入某个 `Timelines/<id>` 子目录处理指定那条时间线），**绝不覆盖同一草稿下其他时间线的内容**。
 
 > **剪映兼容性重要提醒**：剪映草稿加密格式只在 **macOS 剪映专业版 12.1.0** 实测通过（海外版 **CapCut 国际版格式不保证兼容**）。**Windows 版剪映和其他版本均未实测验证**——所以第一次请务必先选「1. 先试运行」。解不开时程序会直接提示失败并退出，**不会改动你的原草稿**。如果你的版本能成功跑通，欢迎到 [Issues](https://github.com/249859849-droid/gyro-roughcut/issues) 报个版本号造福大家！
 
@@ -168,11 +171,11 @@ python3 src/gyro_roughcut.py --folder /素材文件夹路径 --xml-only --lang e
 ```bash
 python3 src/jianying_gyro_roughcut.py --list                          # 列出可读取的草稿（最多 30 条）
 python3 src/jianying_gyro_roughcut.py --index 2 --dry-run             # 按序号试运行（只出报告）
-python3 src/jianying_gyro_roughcut.py "草稿名" --apply                # 按名称写回（需先退出剪映）
+python3 src/jianying_gyro_roughcut.py "草稿名" --apply                # 按名称写回（需先完全退出剪映）
 python3 src/jianying_gyro_roughcut.py /路径/草稿文件夹 --apply --lang en
 ```
 
-草稿在自定义位置/外接盘时，直接传路径或设置 `JIANYING_DRAFT_ROOTS`（多目录用 `:` / `;` 分隔）。
+草稿在自定义位置/外接盘时，程序会自动读取剪映草稿索引和常见外置盘目录；仍找不到可直接传路径、用 `--draft-root` 指定总目录，或设置 `JIANYING_DRAFT_ROOTS`（多目录用 `:` / `;` 分隔）。
 
 ### 参数表与实战配方
 
@@ -204,14 +207,14 @@ CSV 报告默认保存在**桌面**（UTF-8 带 BOM，用 Excel 双击直接打�
 
 ## 剪映草稿写坏了怎么还原？（一键撤回）
 
-程序每次正式写回剪映前，都会把草稿的全部镜像文件自动备份到草稿目录下的 `.gyro_backup` 文件夹，并记录一份备份清单。
+程序每次正式写回剪映前，都会把**本次处理的那条时间线所属的全部镜像文件**自动备份到草稿根目录下的 `.gyro_backup` 文件夹（其他时间线完全不动），并记录一份备份清单。
 
 ### 最简单：在菜单里一键还原（推荐，不用自己改文件名）
 
 1. 双击 `Start/Mac.command`（Windows 双击 `Start/Windows.bat`）→ 选 **`2`（剪映专业版）**。
 2. 在剪映菜单里选 **`3. 还原草稿：从之前的自动备份恢复`**。
 3. 像平时一样选择要还原的那个草稿，然后程序会列出它的历史备份（如新到旧排列的时间），**选一个序号回车**。
-4. 如果剪映开着，菜单会帮你退出剪映；确认（输入 `y`）后，程序会**一次性把全部镜像文件按原名精确还原**（覆盖前还会把当前状态另存一份到 `.gyro_backup/before_restore_*` 以防万一），并在完成后重新打开剪映。
+4. 如果剪映开着，菜单会帮你完全退出剪映；确认（输入 `y`）后，程序会**一次性把全部镜像文件按原名精确还原**（覆盖前还会把当前状态另存一份到 `.gyro_backup/before_restore_*` 以防万一），并在完成后重新打开剪映。
 
 手动命令行方式（进阶）：
 
@@ -219,7 +222,7 @@ CSV 报告默认保存在**桌面**（UTF-8 带 BOM，用 Excel 双击直接打�
 # 预览草稿可还原的备份列表（只读，不改文件）
 python3 src/jianying_gyro_roughcut.py --index 2 --restore
 
-# 还原最近一次备份（写回前请退出剪映；--apply 才会真正执行）
+# 还原最近一次备份（写回前请完全退出剪映；--apply 才会真正执行）
 python3 src/jianying_gyro_roughcut.py --index 2 --restore --apply
 
 # 还原指定时间戳的备份
@@ -227,19 +230,19 @@ python3 src/jianying_gyro_roughcut.py "草稿名" --restore 20261228_093000 --ap
 ```
 
 <details>
-<summary><b>手动手动文件覆盖还原（备用，不推荐）——点击展开</b></summary>
+<summary><b>手动文件覆盖还原（备用，不推荐）——点击展开</b></summary>
 
-如果哪天不用菜单、只想手动拷文件：剪映有 **5 类草稿镜像文件**（根目录 `draft_content.json`、`draft_content.json.bak`、`template-2.tmp`，以及 `Timelines/<id>/draft_content.json` 和 `Timelines/<id>/template-2.tmp`）。`.gyro_backup` 里每个文件都按「相对路径里的 `/` 换成 `_` + 时间戳后缀」分别备份：
+如果哪天不用菜单、只想手动拷文件：最准的办法是直接打开 `.gyro_backup/manifest_<时间戳>.json`，照里面的 `"backup"` → `"target"` 一一对应覆盖。`.gyro_backup` 里每个文件按「草稿相对路径里的 `/` 换成 `_` + `.<时间戳>.bak`」命名（以 `draft_content.json` 格式、主时间线 ID 为 `<id>` 为例）：
 
 | `.gyro_backup` 里的备份文件名 | 覆盖回草稿文件夹里的位置 |
 |---|---|
-| `draft_content.json.<时间戳>.enc.bak` | `draft_content.json` |
+| `draft_content.json.<时间戳>.bak` | `draft_content.json` |
 | `draft_content.json.bak.<时间戳>.bak` | `draft_content.json.bak` |
 | `template-2.tmp.<时间戳>.bak` | `template-2.tmp` |
-| `Timelines_<id>_draft_content.json.<时间戳>.bak` | `Timelines/<id>/draft_content.json` |
+| `Timelines_<id>_draft_content.json.<时间戳>.bak` | `Timelines/<id>/draft_content.json`（仅限 `id` 匹配的当前时间线目录） |
 | `Timelines_<id>_template-2.tmp.<时间戳>.bak` | `Timelines/<id>/template-2.tmp` |
 
-**手动还原前必须完全退出剪映**，且要把本次时间戳的所有镜像备份**一起还原**（只还原 `draft_content.json` 一个文件，会被剩下没还原的旧镜像把内容反覆盖回去！）。用上面菜单的一键还原就不会有这个问题。
+若草稿使用的是 `draft_info.json` 主文件，对应镜像名换成 `draft_info.json`、`draft_info.json.bak` 即可。**手动还原前必须完全退出剪映**，且要把本次时间戳该时间线的所有镜像备份**一起还原**（只还原其中一个文件，会被同一条时间线剩下没还原的旧镜像反覆盖回去！）。用上面菜单的一键还原就不会有这个问题。
 </details>
 
 > **隐私提醒**：`.gyro_backup` 里还有一份 `.plain.json` 明文草稿副本，包含你的素材路径和工程信息。**提 Issue 或发给别人看时，请勿上传整个 `.gyro_backup` 文件夹。**

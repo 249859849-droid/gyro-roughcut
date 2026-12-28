@@ -77,8 +77,11 @@ Everything inside `src/` is program internals — **you never need to open it**.
    - Choose **`2` (Jianying Pro)** → Enter;
    - **First time: choose `1. Dry run`** (CSV report only — doesn't touch your draft and doesn't need to quit Jianying). Once you confirm it reads your clips properly, choose **`2. Apply rough cut`**;
    - The menu lists your drafts (most recently edited first): **press Enter for the most recent one, type its number for a specific one, or drag a draft folder into the window**;
-   - Before writing, it asks for confirmation (`y`) and offers to quit Jianying for you (otherwise Jianying would overwrite your draft from memory). On Mac it reopens Jianying automatically when done.
+   - **Draft not listed (custom folder / external drive)?** Drag its draft folder — or the parent folder holding all your drafts (e.g. `JianyingPro Drafts`) — straight into the window and press Enter. The program lists every draft inside and **remembers that folder** (saved in `~/.gyro_roughcut.json`) for next time. Inside the prompt, press `D` to open the default draft folder, `V` to open external drives, `S` for step-by-step instructions on finding your draft location in Jianying, or `Q` to go back.
+   - Before writing, it asks for confirmation (`y`) and offers to quit Jianying completely for you (otherwise Jianying would overwrite your draft from memory). It automatically reopens Jianying when done.
    - Not happy with the result? Run again → `2` → **`3. Restore from backup`** to revert the draft to how it was before (see *Restoring a Jianying draft from backup* below).
+
+> **How drafts are auto-discovered (cross-machine):** platform default folders → Jianying's own index files `root_meta_info.json` and `draft_folder_mappings.json` (picks up drafts on external drives or custom locations) → folders you previously dragged in (`~/.gyro_roughcut.json`) → common folders on mounted external drives → `JIANYING_DRAFT_ROOTS` env var or `--draft-root`. Both `draft_content.json` and `draft_info.json` main files are supported. Only **the main timeline** is modified (or a specific `Timelines/<id>` subfolder if you pass/drag that folder in) — sibling timelines in the same draft are **never overwritten**.
 
 > **Jianying version compatibility (important):** draft decryption is only verified on **Jianying Pro 12.1.0 for macOS**. **Windows Jianying and other versions are untested** — always run **Dry run (option 1)** first. If decryption fails, the program stops safely with a clear message and **does not touch your original draft**. If it works on your version, please tell us the version number in [Issues](https://github.com/249859849-droid/gyro-roughcut/issues)!
 
@@ -170,11 +173,11 @@ Custom scripting API paths (only needed if auto-detection fails):
 ```bash
 python3 src/jianying_gyro_roughcut.py --lang en --list                       # list readable drafts (up to 30)
 python3 src/jianying_gyro_roughcut.py --index 2 --dry-run --lang en          # dry-run by list index
-python3 src/jianying_gyro_roughcut.py "DraftName" --apply --lang en          # write by draft name (quit Jianying first)
+python3 src/jianying_gyro_roughcut.py "DraftName" --apply --lang en          # write by draft name (completely quit Jianying first)
 python3 src/jianying_gyro_roughcut.py /path/to/draft_folder --apply --lang en
 ```
 
-For drafts stored on external drives or custom folders, pass the folder path directly or set `JIANYING_DRAFT_ROOTS` (separate multiple paths with `:` on macOS/Linux, `;` on Windows).
+Drafts on custom locations or external drives are normally found automatically via Jianying's own index files. Otherwise pass the folder path directly, use `--draft-root`, or set `JIANYING_DRAFT_ROOTS` (separate multiple paths with `:` on macOS/Linux, `;` on Windows).
 
 ### Parameters & practical recipes
 
@@ -206,14 +209,14 @@ CSV reports are saved to your **Desktop** (UTF-8 with BOM — opens cleanly in E
 
 ## Restoring a Jianying draft from backup (one-click undo)
 
-Every time the program writes a Jianying draft, it first backs up **all mirror files** into `.gyro_backup/` inside that draft's folder and saves a backup manifest.
+Every time the program writes a Jianying draft, it first backs up **all mirror files belonging to the timeline being processed** (other timelines are left untouched) into `.gyro_backup/` inside the draft root folder and saves a backup manifest.
 
 ### Easiest: one-click restore from the menu (no renaming files by hand)
 
 1. Double-click `Start/Mac.command` (or `Start/Windows.bat` on Windows) → choose **`2` (Jianying Pro)**.
 2. In the Jianying menu, choose **`3. Restore from backup`**.
 3. Pick your draft as usual. The program lists available backups (newest first) — **type a number and press Enter**.
-4. If Jianying is running, it offers to quit it. Confirm (`y`) and the program **restores every mirror file back to its exact original filename in one shot** (it also saves the current state into `.gyro_backup/before_restore_*` first, just in case), then reopens Jianying on Mac.
+4. If Jianying is running, it offers to quit Jianying completely. Confirm (`y`) and the program **restores every mirror file back to its exact original filename in one shot** (it also saves the current state into `.gyro_backup/before_restore_*` first, just in case), then reopens Jianying on Mac.
 
 Command line alternative (advanced):
 
@@ -221,7 +224,7 @@ Command line alternative (advanced):
 # Preview available backups for a draft (read-only)
 python3 src/jianying_gyro_roughcut.py --index 2 --restore --lang en
 
-# Restore latest backup (quit Jianying first; --apply actually performs the write)
+# Restore latest backup (completely quit Jianying first; --apply actually performs the write)
 python3 src/jianying_gyro_roughcut.py --index 2 --restore --apply --lang en
 
 # Restore a specific backup timestamp
@@ -231,17 +234,17 @@ python3 src/jianying_gyro_roughcut.py "DraftName" --restore 20261228_093000 --ap
 <details>
 <summary><b>Manual file-by-file restore (fallback only — click to expand)</b></summary>
 
-Jianying keeps **5 types of draft mirrors** (root `draft_content.json`, `draft_content.json.bak`, `template-2.tmp`, plus `Timelines/<id>/draft_content.json` and `Timelines/<id>/template-2.tmp`). `.gyro_backup/` stores each one separately (with `/` replaced by `_` and a timestamp suffix):
+The most reliable manual reference is `.gyro_backup/manifest_<timestamp>.json`, which maps each `"backup"` file to its exact `"target"`. Inside `.gyro_backup/`, backups are named as `<draft-relative path with _ instead of />.<timestamp>.bak` (example for a `draft_content.json` draft whose processed timeline ID is `<id>`):
 
 | File inside `.gyro_backup` | Restore to (inside draft folder) |
 |---|---|
-| `draft_content.json.<timestamp>.enc.bak` | `draft_content.json` |
+| `draft_content.json.<timestamp>.bak` | `draft_content.json` |
 | `draft_content.json.bak.<timestamp>.bak` | `draft_content.json.bak` |
 | `template-2.tmp.<timestamp>.bak` | `template-2.tmp` |
-| `Timelines_<id>_draft_content.json.<timestamp>.bak` | `Timelines/<id>/draft_content.json` |
+| `Timelines_<id>_draft_content.json.<timestamp>.bak` | `Timelines/<id>/draft_content.json` (only the folder matching this timeline `id`) |
 | `Timelines_<id>_template-2.tmp.<timestamp>.bak` | `Timelines/<id>/template-2.tmp` |
 
-**Always quit Jianying completely before manual restoring, and restore all mirrors from the same run timestamp together** — restoring only `draft_content.json` lets un-restored stale mirrors overwrite your rollback. Using menu option `3` avoids this risk entirely.
+(For drafts using `draft_info.json`, the mirror names are `draft_info.json` and `draft_info.json.bak` instead.) **Always quit Jianying completely before manual restoring, and restore all backed-up mirrors of that timeline from the same run timestamp together** — restoring only one file lets un-restored stale mirrors of that same timeline overwrite your rollback. Using menu option `3` avoids this risk entirely.
 </details>
 
 > **Privacy note:** `.gyro_backup` also contains a decrypted `.plain.json` copy of your draft (with file paths and project contents). **Do not upload your `.gyro_backup` folder to public sites or attach it to GitHub Issues.**

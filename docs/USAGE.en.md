@@ -29,7 +29,7 @@ Both open the **same interactive menu** (English or Chinese — press `L` inside
 | Menu option | What it does |
 |---|---|
 | `1` DaVinci Resolve | Connects to your current Resolve timeline; then choose `1` auto-backup & trim current timeline (recommended), `2` new compact timeline, `3` duplicate & trim keeping BGM sync, `4` CSV report only, or `5` export XML |
-| `2` Jianying Pro | Lists drafts so you can pick (Enter = most recent, number = index, or drag/paste a draft folder path); `1` Dry run (report only, safe), `2` Apply (backup + write) |
+| `2` Jianying Pro | Auto-finds and lists drafts (Enter = most recent, number = index, or drag a draft folder / drafts parent folder into the window); shows guided steps when nothing is found. `1` Dry run (report only), `2` Apply (backup + write), `3` Restore from backup |
 | `3` Scan a footage folder | Scans a folder of clips without opening an editor and saves a CSV report on your Desktop |
 
 If `numpy` (or `pycryptodome` for Jianying) is missing on first run, the menu asks whether to install it online automatically — type `y` and press Enter (one-time setup).
@@ -116,8 +116,32 @@ Your footage files can sit in Folder A, Folder B, or on different drives, with a
 3. Choose **`1` Dry run** first: pick a draft from the list (or press Enter for the most recent). This writes a CSV report on your Desktop **without modifying the draft** and without needing to quit Jianying.
 4. Once the CSV looks right, run the menu again → `2` → **`2` Apply rough cut**:
    - Choose the draft and type `y` to confirm;
-   - If Jianying is running, it offers to quit Jianying for you (writing while Jianying is open would be overwritten from memory);
-   - On Mac it reopens Jianying automatically afterwards. The main video track is now trimmed and packed tightly; other video tracks are untouched.
+   - If Jianying is running, it offers to quit Jianying completely for you (writing while Jianying is open would be overwritten from memory);
+   - It reopens Jianying automatically afterwards (or tells you to open it manually on Windows if the install path cannot be located). The current main video track is now trimmed and packed tightly; other video tracks are untouched.
+
+### Automatic draft discovery (works across drives / external disks / custom folders)
+
+Drafts are searched automatically in this order:
+
+1. Platform default draft folders (common `JianyingPro` / `CapCut` locations);
+2. Jianying's own index files `root_meta_info.json` (`all_draft_store.draft_fold_path`) and `draft_folder_mappings.json` (`mappings.draftPath`) — **this automatically brings in drafts you relocated via Jianying's Settings → Draft save location, including drafts on external drives**;
+3. Custom root folders you previously dragged in: saved in `jianying_draft_roots` inside `~/.gyro_roughcut.json` in your home directory;
+4. Common draft folder names on mounted external/removable drives (macOS `/Volumes/*`, Windows drive letters — shallow checks only for names like `JianyingPro Drafts`, never a full-disk recursive scan);
+5. `JIANYING_DRAFT_ROOTS` environment variable or `--draft-root` CLI flag.
+
+Both **`draft_content.json` and `draft_info.json`** primary files are supported.
+
+### Guided flow when drafts cannot be found automatically (inside the menu)
+
+- **When the list is empty:** the menu prints *How to find your Jianying draft folder* and offers:
+  - **Drag your draft folder (or the parent folder holding all drafts, e.g. `JianyingPro Drafts`) into the window and press Enter.** For a parent folder, it lists every draft inside so you can pick by number, and **saves that folder into `~/.gyro_roughcut.json`** so future runs find it automatically;
+  - `D` + Enter: open the default draft folder in Finder/Explorer (if it does not exist, explains that your drafts are likely in a custom location instead of creating an empty folder);
+  - `V` + Enter: open external drives folder (macOS `/Volumes`) or list Windows drive letters;
+  - `S` + Enter: reprint the guide (Method 1: Jianying home screen → gear **Settings → Global Settings → Draft save location**; Method 2: right-click a draft on Jianying's home screen → **Reveal in Finder / Open draft folder**, or search your computer for `draft_content.json` / `draft_info.json`; Method 3: drag your external drive's `JianyingPro Drafts` folder in);
+  - `Q` + Enter: return to the previous menu without touching any files.
+- **List is non-empty but your target draft isn't in it:** you can still drag another folder in at any time or press `S` for the guide.
+- **Wrong folder dropped (e.g. raw footage folder):** the program shows what files it actually sees inside and reminds you to drag the **drafts folder**, not a video footage folder.
+- **Draft files found but encryption cannot be decrypted:** explicitly tells you this is a **Jianying version encryption compatibility issue, not a wrong path**, that your draft was not modified, and suggests main menu `3` (scan a footage folder for a report, which needs no draft decryption).
 
 ### Command line
 
@@ -130,34 +154,46 @@ python3 src/jianying_gyro_roughcut.py --index 2 --dry-run --lang en   # 1-based 
 python3 src/jianying_gyro_roughcut.py --index 2 --apply --lang en
 ```
 
-If drafts live on external drives or custom folders, pass the folder path directly or set `JIANYING_DRAFT_ROOTS` (`:` separated on macOS/Linux, `;` on Windows):
+Drafts on custom folders or external drives are normally found automatically via Jianying's own index files. You can also point to them explicitly or set `JIANYING_DRAFT_ROOTS` (`:` separated on macOS/Linux, `;` on Windows):
 
 ```bash
 export JIANYING_DRAFT_ROOTS="/Volumes/MyDrive/Drafts:/another/drafts/folder"
 python3 src/jianying_gyro_roughcut.py --lang en --list
-
+python3 src/jianying_gyro_roughcut.py --draft-root "/Volumes/MyDrive/Drafts" --lang en --list
 python3 src/jianying_gyro_roughcut.py "/path/to/draft_folder" --apply --lang en
 ```
+
+`--index N` and `--list` always share the exact same root list and sorting, so list index N maps to `--index N` one-to-one. Passing or dragging a parent folder that contains multiple drafts registers it in `~/.gyro_roughcut.json` and selects the most recently modified draft inside it.
+
+### Multi-timeline draft safety (important)
+
+A modern Jianying draft folder can contain multiple independent timelines (`Timelines/project.json` holds `main_timeline_id` and the timeline list; each `Timelines/<uuid>/` holds that timeline's files).
+
+- Picking a draft directly processes **only `main_timeline_id`** (root-level mirrors also belong to the main timeline).
+- Only mirror files **whose decrypted JSON `id` matches that timeline ID** are synced: root `draft_content.json` / `draft_info.json` (and `.bak`, `template-2.tmp`) when processing the main timeline, plus matching files inside that timeline's own `Timelines/<uuid>/` directory.
+- **Sibling timelines under other `Timelines/<other-uuid>/` folders are never touched** — the tool will never overwrite one timeline with another's content.
+- To process a specific non-main timeline: pass (or drag in) its `Timelines/<uuid>` folder directly. Only mirrors inside that subfolder are written, and the header shows `Draft name / Timeline name`.
+- Each mirror is written back **preserving its original format** (plaintext stays plaintext, encrypted stays encrypted).
 
 *(In the interactive menu, you can drag a draft folder straight into the terminal window at the prompt and press Enter — path escaping is handled for you. Dragging a folder onto the `.command` icon in Finder does not work.)*
 
 ### Backups and restoring (easiest: one-click restore from the menu)
 
-Before writing, the script backs up **every mirror file that exists** (`draft_content.json`, `draft_content.json.bak`, `template-2.tmp`, `Timelines/<id>/draft_content.json`, `Timelines/<id>/template-2.tmp`) into `.gyro_backup/` inside the draft folder, plus a manifest `manifest_<timestamp>.json` and a decrypted `.plain.json` reference copy.
+Before writing, the script backs up **every existing mirror file belonging to the timeline being processed** (`draft_content.json` or `draft_info.json`, matching `.bak` files, and `template-2.tmp` in the root if main timeline plus this timeline's own `Timelines/<id>/` directory) into `.gyro_backup/` inside the draft root folder. Backup filenames use `<relative_path_with_underscores>.<timestamp>.bak`, alongside a manifest `manifest_<timestamp>.json` (exact `"backup"` → `"target"` pairs) and a decrypted `.plain.json` reference copy. Other timelines in the same draft are neither backed up nor modified.
 
 **One-click restore (recommended — restores every mirror automatically):**
 1. Double-click the launcher in `Start/` → `2` (Jianying Pro) → `3. Restore from backup`.
 2. Pick the draft → pick the backup number (Enter = most recent) → confirm quitting Jianying and type `y`.
-3. The program overwrites **all backed-up mirror files back to their exact original paths** in one shot (saving the current state into `.gyro_backup/before_restore_*` first as a safety net) and reopens Jianying on Mac.
+3. The program uses the manifest to overwrite **all backed-up files of that timeline back to their exact original paths** in one shot (saving the current state into `.gyro_backup/before_restore_*` first as a safety net) and reopens Jianying.
 
 Command line restore:
 ```bash
 python3 src/jianying_gyro_roughcut.py --index 2 --restore --lang en            # read-only preview of what will be restored
-python3 src/jianying_gyro_roughcut.py --index 2 --restore --apply --lang en    # perform restore of latest backup (quit Jianying first)
+python3 src/jianying_gyro_roughcut.py --index 2 --restore --apply --lang en    # perform restore of latest backup (completely quit Jianying first)
 ```
 
-**Why shouldn't you just manually copy `.enc.bak` over `draft_content.json`?**
-Because Jianying also reads `draft_content.json.bak`, `template-2.tmp` and other mirrors. If those are left at their modified state, Jianying can load stale mirrors and revert your rollback. For manual copying, open `.gyro_backup/manifest_<timestamp>.json` and copy each `"backup"` file to its matching `"target"` path (with Jianying completely quit).
+**Why shouldn't you just manually copy one backup file over `draft_content.json`?**
+Because Jianying reads multiple mirrors for the same timeline (`draft_content.json.bak`, `template-2.tmp`, etc.). If those are left at their modified state, Jianying can load stale mirrors and revert your rollback. For manual copying, open `.gyro_backup/manifest_<timestamp>.json` and copy each `"backup"` file to its matching `"target"` path (with Jianying completely quit).
 
 > **Privacy warning:** `.gyro_backup` contains decrypted plaintext draft data (`.plain.json`) including your file paths. **Never upload the whole `.gyro_backup` folder to public sites or attach it to GitHub Issues.**
 

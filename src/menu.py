@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Unified interactive menu for GyroRoughCut (launched by Start/Mac.command or Start/Windows.bat)."""
+import glob
+import json
 import os
 import platform
+import shutil
+import string
 import subprocess
 import sys
 import time
@@ -170,7 +174,9 @@ def jianying_running():
             return "JianyingPro.exe" in (r.stdout or "")
         r = subprocess.run(["pgrep", "-fl", "VideoFusion-macOS.app/Contents/MacOS/VideoFusion-macOS"],
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=8)
-        return any("Helper" not in line and "crash" not in line.lower() for line in (r.stdout or "").splitlines())
+        # Exclude TrayHelper and other helper daemons — only the main editor process counts
+        return any("Helper" not in line and "Tray" not in line and "crash" not in line.lower()
+                   for line in (r.stdout or "").splitlines())
     except Exception:
         return False
 
@@ -179,11 +185,19 @@ def quit_jianying():
     print(T("正在请求剪映退出…", "Asking Jianying Pro to quit..."))
     try:
         if sys.platform == "win32":
-            subprocess.run(["taskkill", "/IM", "JianyingPro.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(3)
+            for img in ("JianyingPro.exe", "CapCut.exe"):
+                subprocess.run(["taskkill", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(2)
+            if jianying_running():
+                for img in ("JianyingPro.exe", "CapCut.exe"):
+                    subprocess.run(["taskkill", "/F", "/IM", img], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:
-            subprocess.run(["osascript", "-e", 'tell application "VideoFusion-macOS" to quit'],
+            subprocess.run(["osascript", "-e", 'tell application id "com.lemon.lvpro" to quit'],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(1)
+            if jianying_running():
+                subprocess.run(["osascript", "-e", 'tell application "VideoFusion-macOS" to quit'],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception:
         pass
     for _ in range(15):
@@ -193,38 +207,338 @@ def quit_jianying():
     return not jianying_running()
 
 
+def _find_jianying_exe_windows():
+    """Locate JianyingPro.exe on Windows via registry uninstall keys, common install paths, and PATH."""
+    candidates = []
+    local = os.environ.get("LOCALAPPDATA", os.path.join(os.path.expanduser("~"), "AppData", "Local"))
+    for sub in ("Apps\\JianyingPro.exe", "JianyingPro.exe"):
+        candidates.append(os.path.join(local, "JianyingPro", sub))
+    candidates += glob.glob(os.path.join(local, "JianyingPro", "Apps", "*", "JianyingPro.exe"))
+    candidates.append(os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "JianyingPro", "JianyingPro.exe"))
+    # Registry lookup
+    try:
+        import winreg  # noqa: F401
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            for subkey in (
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            ):
+                try:
+                    with winreg.OpenKey(hive, subkey) as k:
+                        i = 0
+                        while True:
+                            try:
+                                name = winreg.EnumKey(k, i)
+                            except OSError:
+                                break
+                            i += 1
+                            if "jianying" not in name.lower() and "剪映" not in name:
+                                continue
+                            try:
+                                with winreg.OpenKey(k, name) as sk:
+                                    val, _ = winreg.QueryValueEx(sk, "InstallLocation")
+                                    if val:
+                                        candidates.append(os.path.join(val, "JianyingPro.exe"))
+                                        candidates.append(os.path.join(val, "Apps", "JianyingPro.exe"))
+                            except Exception:
+                                pass
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    which = shutil.which("JianyingPro.exe")
+    if which:
+        candidates.append(which)
+    for c in candidates:
+        if c and os.path.isfile(c):
+            return c
+    return None
+
+
 def open_jianying():
     try:
         if sys.platform == "win32":
-            # Best-effort launch via common executable name / Start Menu; user can also open manually.
-            pass
+            exe = _find_jianying_exe_windows()
+            if exe:
+                subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return True
+            # Try shell app paths registration
+            for cmd in (["cmd", "/c", "start", "", "JianyingPro.exe"],
+                        ["powershell", "-NoProfile", "-Command", "Start-Process JianyingPro"]):
+                try:
+                    if subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8).returncode == 0:
+                        return True
+                except Exception:
+                    continue
+            return False
         else:
-            for target in ("VideoFusion-macOS", "/Applications/VideoFusion-macOS.app"):
-                r = subprocess.run(["open", "-a", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for args in (
+                ["open", "-b", "com.lemon.lvpro"],
+                ["open", "-a", "VideoFusion-macOS"],
+                ["open", "/Applications/VideoFusion-macOS.app"],
+            ):
+                r = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 if r.returncode == 0:
                     return True
+            # Search installed .app bundles by bundle identifier
+            for app in glob.glob("/Applications/*.app") + glob.glob(os.path.expanduser("~/Applications/*.app")):
+                plist = os.path.join(app, "Contents", "Info.plist")
+                if os.path.isfile(plist):
+                    r = subprocess.run(["defaults", "read", plist[:-6], "CFBundleIdentifier"],
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                    if (r.stdout or "").strip() == "com.lemon.lvpro":
+                        if subprocess.run(["open", app], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+                            return True
     except Exception:
         pass
     return False
 
 
+def print_jy_path_guide(lang):
+    en = lang == "en"
+    print("\n" + "=" * 60)
+    print(T("【怎么找到你电脑上的剪映草稿文件夹？】", "[How to find your Jianying draft folder]"))
+    if en:
+        print("Method A — from inside Jianying Pro (works for ANY version / custom folder):")
+        print("  1. Open Jianying Pro (剪映专业版). On the home screen click the gear icon")
+        print("     (右上角齿轮「设置」) → Global Settings / Draft settings (全局设置).")
+        print("  2. Look for \"Draft save location\" (草稿位置 / 草稿保存位置).")
+        print("  3. Copy that path — or open that folder and DRAG it straight into this window.")
+        print("Method B — open a draft in Finder (macOS):")
+        print("  In Jianying's draft list right-click a draft → \"Open draft folder\" (打开草稿所在文件夹),")
+        print("  or open Finder and search (Cmd+F) for:  draft_content.json")
+        print("  (On newer versions the file may be named draft_info.json.)")
+        print("Method C — custom location / external drive:")
+        print("  Drag the parent folder that holds all your drafts (e.g. JianyingPro Drafts) into this")
+        print("  window. The program lists every draft inside it and remembers that folder for next time.")
+    else:
+        print("方法一【最推荐，任何版本都通用】从剪映设置里看草稿位置：")
+        print("  1. 打开剪映专业版，在草稿首页右上角点齿轮图标「设置」→「全局设置」。")
+        print("  2. 找到「草稿位置」（或「草稿保存位置」），那里显示的就是你所有草稿的总文件夹。")
+        print("  3. 把那个总文件夹复制路径，或者直接把这个文件夹拖进本窗口按回车即可。")
+        print("方法二【从访达 / 资源管理器找】：")
+        print("  - Mac：在剪映草稿首页右键某个草稿 →「在访达中显示 / 打开草稿所在文件夹」；")
+        print("    或打开访达按 Cmd+F 搜索文件名：draft_content.json（部分新版叫 draft_info.json）。")
+        print("  - Windows：打开资源管理器「此电脑」，在右上角搜索框输入：draft_content.json")
+        print("方法三【草稿在外置硬盘 / 移动硬盘】：")
+        print("  直接把外置盘里放草稿的那个总文件夹（例如「JianyingPro Drafts」文件夹）拖进本窗口，")
+        print("  程序会自动列出里面所有草稿供你选，并且记住这个位置，下次不用重复拖。")
+    print("=" * 60)
+
+
+def _open_path_in_file_manager(path):
+    try:
+        if sys.platform == "win32":
+            os.startfile(path)  # noqa: F821
+            return True
+        subprocess.run(["open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except Exception:
+        return False
+
+
+def _default_jy_draft_dir():
+    home = os.path.expanduser("~")
+    if sys.platform == "win32":
+        return os.path.join(os.environ.get("LOCALAPPDATA", os.path.join(home, "AppData", "Local")),
+                            "JianyingPro", "User Data", "Projects", "com.lveditor.draft")
+    return os.path.join(home, "Movies", "JianyingPro", "User Data", "Projects", "com.lveditor.draft")
+
+
+def _describe_drafts_in_folder(folder, lang):
+    """Inspect a user-dropped folder. Returns (kind, message, drafts_list)."""
+    import jianying_gyro_roughcut as JY
+    en = lang == "en"
+    folder = os.path.abspath(os.path.expanduser(folder))
+    if not os.path.exists(folder):
+        return "missing", T(f"这个路径不存在：{folder}\n请检查外置硬盘是否已插好、路径有没有多空格或打错字。",
+                            f"This path does not exist: {folder}\nCheck the external drive is connected and the path is typed correctly."), []
+    if os.path.isfile(folder):
+        bn = os.path.basename(folder)
+        if bn in JY.MIRROR_NAMES:
+            return "draft", T("识别到草稿文件所在文件夹。", "Found the draft folder containing this file."), [(os.path.basename(os.path.dirname(folder)), os.path.dirname(folder), os.path.getmtime(folder), 0)]
+        return "not_draft", T(f"你拖进来的是一个普通文件（{bn}），不是草稿文件夹。\n请拖「装着草稿的文件夹」，不要拖单个文件。",
+                              f"You dropped a file ({bn}), not a draft folder.\nPlease drag the folder that holds your drafts, not a file."), []
+
+    # Folder:
+    if JY.find_content_file(folder):
+        try:
+            doc = JY.C.load_json(JY.find_content_file(folder))
+            nv = sum(len(t.get("segments", [])) for t in doc.get("tracks", []) if t.get("type") == "video")
+            return "draft", T(f"这是单个草稿文件夹，里面有 {nv} 段视频。", f"This is a single draft folder ({nv} video clips)."), [
+                (os.path.basename(folder.rstrip("/\\")), folder, os.path.getmtime(folder), nv)
+            ]
+        except Exception as e:
+            return "undecryptable", T(
+                f"找到了草稿文件，但当前剪映版本的加密格式暂时解不开（{type(e).__name__}）。\n草稿未被改动。这是版本兼容问题，不是路径找错了。",
+                f"Draft file found, but this Jianying version's encryption cannot be decrypted yet ({type(e).__name__}).\nDraft untouched. This is a version compatibility issue, not a wrong path."), []
+
+    # Parent container folder?
+    ds = JY.discover_drafts([folder])
+    if ds:
+        return "container", T(f"在这个总文件夹下找到了 {len(ds)} 个草稿！（已为你记住这个目录，下次自动搜索）",
+                              f"Found {len(ds)} draft(s) inside this folder! (Saved this folder so it is auto-searched next time.)"), ds
+
+    # Check common mistakes: user dragged Videos/Media folder, or root drive
+    entries = []
+    try:
+        entries = [x for x in os.listdir(folder) if not x.startswith(".")][:15]
+    except Exception:
+        pass
+    hint = T(f"这个文件夹里看到的内容有：{', '.join(entries) if entries else '（空文件夹）'}",
+             f"Contents seen here: {', '.join(entries) if entries else '(empty folder)'}")
+    return "not_draft", T(
+        f"在这个文件夹里没找到剪映草稿（找不到 draft_content.json 或 draft_info.json）。\n{hint}\n注意：要拖「存草稿的文件夹」，不是拖你的视频素材文件夹！",
+        f"No Jianying drafts found in this folder (no draft_content.json or draft_info.json).\n{hint}\nNote: drag the DRAFTS folder, not your raw video footage folder!"), []
+
+
 def pick_jy_draft_args(lang):
-    print(T("\n正在查找电脑上的剪映草稿（按最近修改排序，最多显示 30 个）…",
-            "\nSearching for Jianying drafts (most recent first, up to 30 shown)..."))
-    run_py("jianying_gyro_roughcut.py", ["--lang", lang, "--list"])
-    print(T("（若上方列表为 0 条：可能草稿在自定义位置，或当前剪映版本加密格式不支持离线解密。）",
-            "(If the list above is 0: drafts may be in a custom location, or your Jianying version's encryption isn't supported.)"))
-    print(T("\n选择要剪的草稿：", "\nChoose the draft to rough cut:"))
-    print(T("  - 直接按回车：使用最近修改的草稿", "  - Press Enter directly : most recently edited draft"))
-    print(T("  - 输入上面序号（如 2）：选择对应草稿", "  - Type a number (e.g. 2) : pick from the list above"))
-    print(T("  - 粘贴草稿文件夹路径（或把文件夹拖进来）：处理指定草稿",
-            "  - Paste folder path (or drag a folder here): exact draft folder"))
-    raw = clean_path(ask(T("你的选择：", "Your choice: ")))
-    if not raw:
-        return []
-    if raw.isdigit():
-        return ["--index", raw]
-    return [raw]
+    """Interactive draft picker with guided troubleshooting. Returns CLI args list, or None to cancel."""
+    sys.path.insert(0, HERE)
+    set_lang(lang)
+    import jianying_gyro_roughcut as JY
+
+    extra_roots = []
+    first_pass = True
+    while True:
+        if first_pass:
+            print(T("\n正在自动查找电脑上的剪映草稿（默认目录 + 剪映草稿索引 + 已挂载外置硬盘）…",
+                    "\nAutomatically searching for Jianying drafts (default folders + Jianying index + external drives)..."))
+        roots = JY._build_search_roots(extra_roots)
+        ds, errs = JY.scan_drafts_with_status(roots)
+        shown = ds[:30]
+
+        if shown:
+            print(T(f"\n找到 {len(ds)} 个可读取草稿（显示前 {len(shown)} 个，按最近修改排序）：",
+                    f"\nFound {len(ds)} readable draft(s) (showing top {len(shown)}, most recent first):"))
+            print("-" * 60)
+            for i, (name, d, mt, nv) in enumerate(shown, 1):
+                ts = time.strftime("%Y-%m-%d %H:%M", time.localtime(mt))
+                print(f"  {i:2d}. {name}  [{ts}]  {T('视频段', 'clips')}={nv}  {d}")
+            if errs:
+                print(T(f"（另有 {len(errs)} 个草稿文件夹因加密版本不支持无法读取，未列出。）",
+                        f"({len(errs)} other draft folder(s) skipped due to unsupported encryption.)"))
+            print("-" * 60)
+            print(T("\n请选择草稿：", "\nChoose a draft:"))
+            print(T("  - 直接回车：使用最近修改的草稿", "  - Press Enter : most recently modified draft"))
+            print(T("  - 输入序号（如 2）：选择上面列出的草稿", "  - Type a number (e.g. 2) : pick from the list above"))
+            print(T("  - 列表里没有你要的草稿？直接把它的「草稿文件夹」或「装草稿的总文件夹」拖进本窗口回车",
+                    "  - Not in the list? Drag its draft folder (or the parent folder of drafts) here and press Enter"))
+            print(T("    （也可输入 D 打开默认草稿目录、V 打开外置硬盘目录、S 查看找路径步骤）",
+                    "    (Or type D to open default draft folder, V for external drives, S for how-to-find guide)"))
+        else:
+            if errs and not extra_roots:
+                # Draft files exist somewhere, but decryption failed — do NOT send user hunting wrong folders.
+                print(T(f"\n找到了 {len(errs)} 个剪映草稿，但当前剪映版本的草稿加密格式暂时无法离线解密：",
+                        f"\nFound {len(errs)} Jianying draft(s), but this Jianying version's encryption cannot be decrypted offline yet:"))
+                for name, d, err in errs[:5]:
+                    print(f"  - {name}  {d}")
+                print(T("这不是路径找错了，而是剪映版本兼容性问题。你的草稿不会被修改。",
+                        "This is a version compatibility issue, not a wrong path. Your drafts will not be modified."))
+                print(T("你可以按 Q 返回上级菜单（或改用「3. 先扫一个素材文件夹出报告」功能，无需解密草稿也能出粗剪报告）。",
+                        "Press Q to go back (or use menu option 3 'Scan a footage folder' which needs no draft decryption)."))
+                print(T("输入其他任意字符回车可重试扫描；也可输入其他剪映草稿目录路径试一下。",
+                        "Type anything else + Enter to retry scan, or type another Jianying draft folder path."))
+            else:
+                print(T("\n暂未自动找到剪映草稿。", "\nCould not auto-locate your Jianying drafts yet."))
+                if extra_roots:
+                    print(T(f"你刚指定的目录：{extra_roots[-1]}", f"Folder you just provided: {extra_roots[-1]}"))
+                print_jy_path_guide(lang)
+                print(T("现在你可以：", "What you can do now:"))
+                print(T("  1. 把「草稿文件夹」或「装草稿的总文件夹」直接拖进本窗口，然后按回车（最省事）",
+                        "  1. Drag your draft folder (or the parent folder holding drafts) into this window and press Enter"))
+                print(T("  2. 输入 D 回车：打开剪映默认草稿目录帮你找；输入 V 回车：打开外置硬盘目录",
+                        "  2. Type D + Enter: open default draft folder in Finder/Explorer; type V + Enter: open external drives folder"))
+                print(T("  3. 输入 S 回车：再看一遍「怎么在剪映里查草稿位置」图文步骤",
+                        "  3. Type S + Enter: show step-by-step guide to find draft path in Jianying settings"))
+                print(T("  4. 输入 Q 回车：返回上一级菜单（不修改任何草稿）",
+                        "  4. Type Q + Enter: go back to previous menu (nothing modified)"))
+
+        prompt_txt = T("你的选择（序号 / 拖入路径 / D / V / S / Q）：",
+                       "Your choice (# / drag path / D / V / S / Q): ") if shown else \
+            T("输入路径或选项后回车（Q=返回）：", "Enter path or option + Enter (Q=back): ")
+        raw = clean_path(ask(prompt_txt))
+        up = raw.upper()
+
+        if up in ("Q", "0") or (not raw and not shown):
+            return None
+
+        if up in ("S", "设置", "指南", "HELP", "H", "？"):
+            print_jy_path_guide(lang)
+            continue
+        if up == "D":
+            p = _default_jy_draft_dir()
+            if os.path.isdir(p):
+                _open_path_in_file_manager(p)
+                print(T(f"已为你打开文件夹窗口：{p}\n请看看你的草稿是不是在这里。找好后把路径拖进下面窗口即可。",
+                        f"Opened folder window: {p}\nLook for your drafts here, then drag the path into the prompt below."))
+            else:
+                print(T(f"你的电脑上没有默认草稿目录（{p} 不存在）。\n说明你的草稿很可能改到了其他盘或自定义文件夹！",
+                        f"Default draft folder does not exist on this computer ({p}).\nYour drafts are likely saved in a custom folder or on another drive!"))
+                print_jy_path_guide(lang)
+            continue
+        if up in ("V", "盘符", "磁盘"):
+            p = "/Volumes" if sys.platform == "darwin" else None
+            if p and os.path.isdir(p):
+                _open_path_in_file_manager(p)
+                print(T(f"已打开外置磁盘目录：{p}。也可以手动把外置盘里的草稿文件夹拖进本窗口。",
+                        f"Opened external volumes folder: {p}. You can also drag a draft folder from your external drive into this window."))
+            else:
+                drives = [f"{letter}:\\" for letter in string.ascii_uppercase if os.path.isdir(f"{letter}:\\")]
+                print(T(f"电脑上当前可见的磁盘盘符：{', '.join(drives)}",
+                        f"Drive letters visible on this computer: {', '.join(drives)}"))
+                if drives and sys.platform == "win32":
+                    _open_path_in_file_manager(drives[0])
+            continue
+        if shown and not raw:
+            return []
+
+        if shown and raw.isdigit():
+            idx = int(raw)
+            if 1 <= idx <= len(shown):
+                return ["--index", str(idx)]
+            print(T(f"序号无效：请输入 1 到 {len(shown)} 之间的数字。",
+                    f"Invalid number: please enter a number between 1 and {len(shown)}."))
+            continue
+
+        if not raw:
+            # Empty input when nothing found: re-scan
+            first_pass = False
+            continue
+
+        # User typed/pasted a path
+        kind, msg, sub_ds = _describe_drafts_in_folder(raw, lang)
+        print("\n" + msg)
+        if kind == "missing" or kind == "not_draft":
+            first_pass = False
+            continue
+        if kind == "undecryptable":
+            # Still let them proceed? No — it cannot decrypt, would just fail later. Offer retry.
+            first_pass = False
+            continue
+        if kind == "draft":
+            folder = sub_ds[0][1]
+            # If user dropped a single draft folder, pass it directly (no --index ambiguity)
+            return [folder]
+        if kind == "container":
+            JY.save_user_draft_roots([os.path.abspath(os.path.expanduser(raw))])
+            # Show drafts inside that folder and let user choose by number, or press Enter for newest in it
+            print(T("请选择这个文件夹里要剪的草稿：", "Now choose which draft to use from this folder:"))
+            for i, (name, d, mt, nv) in enumerate(sub_ds[:30], 1):
+                ts = time.strftime("%Y-%m-%d %H:%M", time.localtime(mt))
+                print(f"  {i:2d}. {name}  [{ts}]  {T('视频段', 'clips')}={nv}")
+            sel = clean_path(ask(T("序号（直接回车 = 第 1 个最近修改的；输入 Q 重新选目录）：",
+                                   "Number (Enter = #1 most recent; Q = choose another folder): "), "1"))
+            if sel.upper() in ("Q", "0"):
+                extra_roots.insert(0, os.path.abspath(os.path.expanduser(raw)))
+                first_pass = False
+                continue
+            if sel.isdigit() and 1 <= int(sel) <= min(len(sub_ds), 30):
+                chosen_dir = sub_ds[int(sel) - 1][1]
+                return [chosen_dir]
+            print(T("输入无效，返回草稿选择界面。", "Invalid input. Returning to draft list."))
+            extra_roots.insert(0, os.path.abspath(os.path.expanduser(raw)))
+            first_pass = False
 
 
 def menu_resolve():
@@ -279,30 +593,30 @@ def menu_jianying_restore():
     print("\n" + T("【剪映草稿还原】", "[Restore Jianying Draft]"))
     if not ensure_jy_packages():
         return
-    # Let user pick draft the same way (reuses --list)
-    draft_args = pick_jy_draft_args(get_lang())
+    lang = get_lang()
+    draft_args = pick_jy_draft_args(lang)
+    if draft_args is None:
+        print(T("已返回上一级菜单。", "Back to previous menu."))
+        return
 
-    # Find draft dir & backups via Python directly for rich listing
     sys.path.insert(0, HERE)
     import jianying_gyro_roughcut as JY
-    roots = JY._default_draft_roots()
-    # include custom root env if set
-    for r in [os.path.abspath(os.path.expanduser(x)) for x in (roots)]:
-        if r not in roots:
-            roots.append(r)
     try:
-        # Reuse pick_draft with spec/index extracted from draft_args
         spec, index = None, None
         if draft_args[:1] == ["--index"]:
             index = int(draft_args[1])
         elif draft_args:
             spec = draft_args[0]
-        draft_dir, draft_name = JY.pick_draft(spec, roots, index=index)
+        draft_dir, _ = JY.pick_draft(spec, JY._build_search_roots(None), index=index)
+        project_root, _, draft_name = JY.resolve_draft_context(draft_dir)
     except Exception as e:
         print(T(f"找不到草稿：{e}", f"Draft not found: {e}"))
         return
 
-    backup_dir = os.path.join(draft_dir, ".gyro_backup")
+    candidates_b = [os.path.join(project_root, ".gyro_backup")]
+    if os.path.realpath(project_root) != os.path.realpath(draft_dir):
+        candidates_b.append(os.path.join(draft_dir, ".gyro_backup"))
+    backup_dir = next((b for b in candidates_b if JY.find_backup_timestamps(b)), candidates_b[0])
     stamps = JY.find_backup_timestamps(backup_dir)
     if not stamps:
         print(T("这个草稿还没有自动备份文件（.gyro_backup 为空）。", "No backups found for this draft (.gyro_backup is empty or missing)."))
@@ -325,10 +639,10 @@ def menu_jianying_restore():
     if jianying_running():
         print(T("剪映正在运行。还原前必须完全退出剪映，否则还原会被剪映内存里的旧数据覆盖回去。",
                 "Jianying is running and must quit before restoring, otherwise Jianying will overwrite the restore."))
-        if not confirm(T("现在自动退出剪映？", "Quit Jianying automatically now?")):
+        if not confirm(T("现在自动完全退出剪映？", "Completely quit Jianying now?")):
             return
         if not quit_jianying():
-            print(T("剪映仍在运行，请先手动退出剪映后再试。", "Jianying is still running. Please quit it manually first."))
+            print(T("剪映仍在运行，请先手动完全退出剪映后再试。", "Jianying is still running. Please quit Jianying completely first."))
             return
     if not confirm(T(f"确认把草稿还原到备份 {ts_use} 吗？", f"Restore draft to backup {ts_use} now?")):
         print(T("已取消，草稿未改动。", "Cancelled. Draft unchanged."))
@@ -336,10 +650,12 @@ def menu_jianying_restore():
 
     rc = _run_restore_cli(draft_dir, ts_use)
     if rc == 0:
-        if sys.platform == "darwin":
-            open_jianying()
-        print(T("\n还原完成！请打开剪映进入该草稿检查。",
-                "\nRestore complete! Open Jianying Pro and check the draft."))
+        if open_jianying():
+            print(T("\n还原完成！已为你重新打开剪映，请进入该草稿检查。",
+                    "\nRestore complete! Jianying Pro has been reopened — check the draft."))
+        else:
+            print(T("\n还原完成！请手动打开剪映进入该草稿检查（如未看到变化，确认剪映已完全重启）。",
+                    "\nRestore complete! Please open Jianying Pro manually to check the draft."))
     else:
         print(T("\n还原未完成（原因见上方提示）。", "\nRestore did not complete (see messages above)."))
 
@@ -365,8 +681,8 @@ def menu_jianying():
                 "Note: Verified on macOS Jianying Pro 12.1.0. On other versions, please run option 1 (dry run) first."))
     print(T("  1. 先试运行：只出 CSV 报告，不修改草稿（不用关闭剪映）",
             "  1. Dry run: CSV report only, draft untouched (no need to quit Jianying)"))
-    print(T("  2. 正式粗剪：自动备份后写回草稿并紧凑排列（需先退出剪映）",
-            "  2. Apply rough cut: auto-backup then write draft (quits Jianying first)"))
+    print(T("  2. 正式粗剪：自动备份后写回草稿并紧凑排列（需先完全退出剪映）",
+            "  2. Apply rough cut: auto-backup then write draft (completely quits Jianying first)"))
     print(T("  3. 还原草稿：从之前的自动备份恢复（万一剪坏了，一键撤回）",
             "  3. Restore from backup: revert draft to a previous backup (one-click undo)"))
     print(T("  0. 返回上一级", "  0. Back"))
@@ -381,6 +697,9 @@ def menu_jianying():
         return
     lang = get_lang()
     draft_args = pick_jy_draft_args(lang)
+    if draft_args is None:
+        print(T("已取消本次操作，返回上一级菜单。", "Cancelled. Back to previous menu."))
+        return
 
     if not ensure_numpy():
         return
@@ -394,8 +713,8 @@ def menu_jianying():
             print(T("如果「陀螺仪命中」数量符合预期，再次运行本程序选「2. 正式粗剪」即可写回剪映。",
                     "If gyro hit counts look right, run this tool again and choose option 2 to apply."))
         else:
-            print(T("本次未能读取草稿（草稿未被改动）。最常见原因：剪映版本加密格式不同，或草稿不在默认目录。",
-                    "Could not read this draft (draft was NOT changed). Common causes: unsupported Jianying version encryption, or custom draft location."))
+            print(T("本次未能读取草稿（草稿未被改动）。请查看上方具体提示：若是「未找到草稿」，重跑时把草稿文件夹直接拖进窗口；若是加密报错，说明当前剪映版本暂不支持离线解密。",
+                    "Could not read this draft (draft was NOT changed). See message above: if 'Draft not found', drag the draft folder into the prompt next time; if encryption error, this Jianying version is not yet supported."))
         return
 
     # Apply
@@ -408,8 +727,8 @@ def menu_jianying():
     if jianying_running():
         print(T("检测到剪映正在运行。写回前必须完全退出剪映，否则剪映会用内存里的旧内容覆盖结果。",
                 "Jianying is currently running. It must quit completely first, or it will overwrite our changes from memory."))
-        if not confirm(T("现在自动帮你退出剪映？", "Quit Jianying automatically now?")):
-            print(T("已取消。你也可以手动完全退出剪映后再运行本程序。", "Cancelled. Quit Jianying manually and run this again."))
+        if not confirm(T("现在自动帮你完全退出剪映？", "Completely quit Jianying now?")):
+            print(T("已取消。你也可以手动完全退出剪映后再运行本程序。", "Cancelled. Quit Jianying completely manually and run this again."))
             return
         if not quit_jianying():
             print(T("剪映仍未完全退出，请手动按 Cmd+Q（Windows 在任务栏右键退出）彻底关闭后再运行。",
@@ -422,8 +741,7 @@ def menu_jianying():
     rc = run_py("jianying_gyro_roughcut.py", draft_args + ["--apply", "--lang", lang])
     print("")
     if rc == 0:
-        if sys.platform == "darwin":
-            open_jianying()
+        if open_jianying():
             print(T("写回完成！已为你重新打开剪映，请进入刚才的草稿查看粗剪结果。",
                     "Done! Jianying Pro has been reopened. Open the draft to review your rough cut."))
         else:

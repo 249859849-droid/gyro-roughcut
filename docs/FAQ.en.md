@@ -34,7 +34,15 @@ In all of these cases, the program **strictly keeps the clip at its original len
 
 ## Why does Jianying revert my draft after writing?
 
-Jianying Pro 12.1.0 stores the same draft content in multiple mirror files: root `draft_content.json`, `draft_content.json.bak`, `template-2.tmp`, and files inside `Timelines/<id>/`. If you only overwrite the root file, Jianying restores the stale mirrors. This script updates **all mirrors together** and backs them up first. You must also **completely quit Jianying Pro before writing** so it does not overwrite the files from memory.
+Each timeline in Jianying is stored across multiple mirror files: for the main timeline this includes root `draft_content.json` (or `draft_info.json` on some versions), matching `.bak` files, `template-2.tmp`, plus matching files inside that timeline's `Timelines/<id>/` directory. Overwriting only one lets Jianying reload stale mirrors. This script updates **only the mirrors belonging to the timeline being processed** (matched by their decrypted JSON `id`) and backs them up first — **sibling timelines in `Timelines/<other-id>/` are never overwritten**. You must also **completely quit Jianying Pro before writing** so it does not overwrite the files from memory (the menu offers to quit and reopen Jianying for you).
+
+## The menu shows "0 drafts found" or my draft isn't in the list — what do I do?
+
+Everything can be solved inside the menu:
+
+1. **Drag the folder straight in:** if your drafts are on an external drive or custom folder, drag that draft folder — or the parent folder holding all drafts (e.g. `JianyingPro Drafts`) — into the terminal window and press Enter. For a parent folder, the program lists every draft inside to pick from and **remembers that location** in `~/.gyro_roughcut.json` for next time.
+2. **Don't know where drafts live?** Follow the on-screen guide: type `S` + Enter for detailed steps (most reliable: Jianying home screen → top-right gear **Settings → Global Settings → Draft save location**; or right-click a draft on the home screen → **Reveal in Finder / Open draft folder**). Type `D` to open the default draft folder, `V` to open external drives.
+3. **Wrong path vs. unsupported encryption:** "Draft not found" means the folder path is wrong — use steps 1–2. If it says *draft files were found but cannot be decrypted offline*, the path is right and it's a **Jianying version encryption limitation** (your draft is never modified). In that case use main menu `3` (scan a footage folder for a CSV report without needing a draft) or report your Jianying version on GitHub Issues. Both `draft_content.json` and `draft_info.json` primary files are supported.
 
 ## Why should I run `--dry-run` first?
 
@@ -80,8 +88,8 @@ Yes — run `python3 src/gyro_roughcut.py --xml-only --lang en` from the project
 
 ## How do I restore a Jianying draft backup completely? (One-click undo)
 
-**Easiest way:** double-click the launcher in `Start/` → choose `2` (Jianying Pro) → choose **`3. Restore from backup`**. Pick the draft and backup number — the program restores **all backed-up draft mirror files** to their exact original locations in one shot (saving the pre-restore state into `.gyro_backup/before_restore_*` first).
+**Easiest way:** double-click the launcher in `Start/` → choose `2` (Jianying Pro) → choose **`3. Restore from backup`**. Pick the draft and backup number — the program restores **all backed-up mirror files of that timeline** to their exact original locations in one shot (saving the pre-restore state into `.gyro_backup/before_restore_*` first).
 
-Jianying stores the draft across multiple mirrors (`draft_content.json`, `draft_content.json.bak`, `template-2.tmp`, and `Timelines/<id>/` mirrors). **Never manually overwrite only `draft_content.json`** — un-restored stale mirrors will overwrite your rollback. Either use the menu's option `3` or run `python3 src/jianying_gyro_roughcut.py --index N --restore --apply --lang en` (with Jianying Pro completely quit).
+A single timeline is stored across multiple mirrors (`draft_content.json` or `draft_info.json`, `.bak`, `template-2.tmp`, and its matching `Timelines/<id>/` files). **Never manually overwrite only one file** — un-restored stale mirrors of that same timeline will overwrite your rollback. Either use the menu's option `3` or run `python3 src/jianying_gyro_roughcut.py --index N --restore --apply --lang en` (with Jianying Pro completely quit).
 
 Also, `.gyro_backup/*.plain.json` is your **decrypted plaintext draft** containing source file paths — never upload `.gyro_backup` to public sites or attach it to Issues.

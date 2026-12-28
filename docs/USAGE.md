@@ -27,7 +27,7 @@
 | 菜单选项 | 干什么 |
 |---|---|
 | `1` 达芬奇 DaVinci Resolve | 连达芬奇当前时间线；再选 `1` 自动备份后初剪（推荐）、`2` 新建紧凑时间线、`3` 副本保留 BGM 对齐裁短、`4` 只出报告、`5` 导出 XML |
-| `2` 剪映专业版 Jianying Pro | 列出草稿让你选（回车=最近草稿，数字=序号，也可拖文件夹路径进来）；`1` 先试运行只出报告、`2` 正式备份并写回 |
+| `2` 剪映专业版 Jianying Pro | 自动查找并列出草稿（回车=最近草稿，数字=序号，也可把草稿文件夹或草稿总目录拖进窗口）；找不到时给出查找步骤引导。`1` 先试运行只出报告、`2` 正式备份并写回、`3` 还原草稿 |
 | `3` 扫描素材文件夹 | 不开剪辑软件，选一个素材文件夹生成桌面 CSV 报告 |
 
 第一次运行若缺 `numpy` 或剪映所需的 `pycryptodome`，窗口会询问是否自动联网安装，输入 `y` 回车即可（只装一次）。
@@ -115,8 +115,32 @@ python3 src/gyro_roughcut.py --folder /path/to/footage --xml-only --lang en
 3. 首次先选 `1. 先试运行`：列出草稿后选序号/回车，生成桌面 CSV 报告（不改草稿，无需退出剪映）。
 4. 确认报告正常后，重新双击 → `2` → `2. 正式粗剪`：
    - 选好草稿，输入 `y` 确认写入；
-   - 如果剪映正在运行，按提示输入 `y` 自动退出剪映（写回时开着剪映会被内存状态反覆盖）；
-   - 写回成功后 Mac 自动重开剪映，进入刚才的草稿检查即可（主视频轨按入出点裁好并紧凑排列，其他视频轨不动）。
+   - 如果剪映正在运行，按提示输入 `y` 自动完全退出剪映（写回时开着剪映会被内存状态反覆盖）；
+   - 写回成功后程序自动重开剪映（Windows 找不到安装路径时会提示你手动打开），进入刚才的草稿检查即可（当前主视频轨按入出点裁好并紧凑排列，其他视频轨不动）。
+
+### 草稿位置自动识别（跨盘 / 外置硬盘 / 自定义目录通用）
+
+程序按以下顺序自动找草稿，不用手动配置：
+
+1. 平台默认草稿目录（`JianyingPro` / `CapCut` 常见位置）；
+2. 剪映自己的草稿索引文件 `root_meta_info.json`（`all_draft_store.draft_fold_path`）和 `draft_folder_mappings.json`（`mappings.draftPath`）——**你在剪映「全局设置 → 草稿位置」里改到任何硬盘，或外置盘上的草稿，都会从这里自动带出来**；
+3. 你曾经手动拖入过并被记住的目录：保存在用户主目录的 `~/.gyro_roughcut.json` 里的 `jianying_draft_roots`；
+4. 已挂载外置硬盘 / 移动硬盘根目录下的常见草稿文件夹（macOS `/Volumes/*`，Windows 各盘符，浅层查找常见目录名如 `JianyingPro Drafts`、`剪映草稿` 等，不做全盘递归扫）；
+5. 环境变量 `JIANYING_DRAFT_ROOTS` 或命令行 `--draft-root`。
+
+主文件同时支持 **`draft_content.json` 和 `draft_info.json`**。
+
+### 自动找不到草稿时的引导（菜单内自助完成）
+
+- **列表为 0 时**：菜单会打印「怎么找到你电脑上的剪映草稿文件夹」步骤，并提供快捷键：
+  - 直接把草稿文件夹（或装着所有草稿的总文件夹，如 `JianyingPro Drafts`）**拖进窗口回车**——如果拖的是总文件夹，程序会列出里面所有草稿让你挑序号，并**自动记入 `~/.gyro_roughcut.json`**，下次直接自动搜到；
+  - `D` 回车：打开默认草稿目录（若默认目录不存在，会明确告诉你草稿很可能改到了自定义位置，不会新建空文件夹误导你）；
+  - `V` 回车：打开外置磁盘目录（macOS `/Volumes`）或列出 Windows 可见盘符；
+  - `S` 回车：再显示一遍查找步骤（三种找法：①剪映首页右上角齿轮 →「设置 → 全局设置 → 草稿位置」；②剪映草稿首页右键草稿 →「在访达中显示 / 打开草稿所在文件夹」，或在访达/资源管理器搜索 `draft_content.json` / `draft_info.json`；③直接拖外置盘草稿总目录进窗口）；
+  - `Q` 回车：返回上一级菜单，不修改任何文件。
+- **列表不为 0，但你要剪的草稿不在里面**：同样可以直接拖入另一个目录或按 `S` 看指南，不必局限于列表前几项。
+- **拖错了文件夹**（比如拖成了视频素材文件夹）：程序会列出该文件夹里实际看到的内容，并提示「要拖存草稿的文件夹，不是拖你的视频素材文件夹」。
+- **找到了草稿但解不开**：会明确提示「这是剪映版本加密兼容问题，不是路径找错了，草稿未被改动」，并建议改用主菜单 `3`（扫素材文件夹出报告，无需解密草稿）。
 
 ### 命令行方式
 
@@ -132,32 +156,45 @@ python3 src/jianying_gyro_roughcut.py --index 2 --dry-run
 python3 src/jianying_gyro_roughcut.py --index 2 --apply --lang zh
 ```
 
-草稿不在默认目录时：
+草稿不在默认目录时（一般已能被自动识别带出，也可手动指定）：
 
 ```bash
 export JIANYING_DRAFT_ROOTS="/Volumes/MyDrive/Drafts:/另一个/草稿目录"
 python3 src/jianying_gyro_roughcut.py --list
-# 或直接传草稿文件夹路径（也可以把文件夹拖进弹出的终端窗口输入提示里再回车）：
+# 或指定草稿总目录 / 草稿文件夹路径：
+python3 src/jianying_gyro_roughcut.py --draft-root "/Volumes/MyDrive/Drafts" --list
 python3 src/jianying_gyro_roughcut.py "/Volumes/MyDrive/草稿文件夹" --apply
 ```
 
+注意：`--index N` 和 `--list` 显示的序号严格一一对应（共用同一个根目录列表和排序）。拖入或传入的如果是「装着多个草稿的总目录」，程序会把它记入 `~/.gyro_roughcut.json` 并取其中最近修改的草稿。
+
+### 多时间线草稿保护（重要）
+
+新版剪映的一个草稿文件夹里可以有多条独立时间线（`Timelines/project.json` 里记录了 `main_timeline_id` 和所有时间线列表，`Timelines/<时间线UUID>/` 下各有自己的草稿文件）。
+
+- 直接选某个草稿时，程序**只处理 `main_timeline_id` 对应的主时间线**（根目录的镜像文件也是主时间线的镜像）。
+- 同步写回的镜像只包括：**属于该时间线 ID（解密后 JSON 的 `id` 字段一致）**的文件——根目录下的 `draft_content.json` / `draft_info.json` 及其 `.bak`、`template-2.tmp`（仅限主时间线时），以及 `Timelines/<对应UUID>/` 下的同名文件。
+- **其他时间线的 `Timelines/<其他UUID>/` 里的文件一个字节都不会碰**，不会出现把子时间线覆盖成主时间线的毁草稿问题。
+- 想处理草稿里的某一条非主时间线：直接把那个 `Timelines/<时间线UUID>` 子目录路径传给程序（或在菜单里拖入该目录），程序只会读写该子目录内的镜像文件，并在界面标题里显示「草稿名 / 时间线名」。
+- 每个镜像文件写回时**保持原来的加密/明文状态**（原来是密文就写回密文，是明文就写回明文）。
+
 ### 备份与还原（推荐直接用菜单「3. 还原草稿」一键恢复）
 
-写回前，程序会把剪映的**所有存在的镜像文件**（`draft_content.json`、`draft_content.json.bak`、`template-2.tmp`、`Timelines/<id>/draft_content.json`、`Timelines/<id>/template-2.tmp`）逐一备份到草稿目录的 `.gyro_backup/`，并生成备份清单 `manifest_<时间戳>.json`。
+写回前，程序会把**本次处理的这条时间线**对应的所有镜像文件（`draft_content.json` 或 `draft_info.json`、对应 `.bak`、`template-2.tmp`，以及当前时间线目录下 `id` 匹配的同名文件）逐一备份到草稿根目录的 `.gyro_backup/`（文件名取「相对路径 `/` 换 `_` + `.<时间戳>.bak`」），并生成备份清单 `manifest_<时间戳>.json`（记录精确的 `"backup"` → `"target"` 映射）。同一草稿下的其他时间线不做备份也不改动。
 
 **一键还原步骤（推荐，全自动覆盖全部镜像，不会漏文件）：**
 1. 双击 `Start` 里的启动器 → `2`（剪映专业版）→ `3. 还原草稿`。
-2. 选择草稿 → 选择要还原的备份序号（默认最近那次）→ 按提示退出剪映并输入 `y` 确认。
-3. 程序自动把本次备份的全部镜像**按原文件名覆盖回去**（覆盖前还会把当前状态备份到 `.gyro_backup/before_restore_*`），并在完成后重新打开剪映。
+2. 选择草稿 → 选择要还原的备份序号（默认最近那次）→ 按提示完全退出剪映并输入 `y` 确认。
+3. 程序按备份清单自动把本次备份的文件**按原文件名精确覆盖回去**（覆盖前还会把当前状态备份到 `.gyro_backup/before_restore_*`），并在完成后重新打开剪映（找不到安装位置时提示手动打开）。
 
 命令行手动还原：
 ```bash
 python3 src/jianying_gyro_roughcut.py --index 2 --restore            # 只读预览有哪些可还原文件
-python3 src/jianying_gyro_roughcut.py --index 2 --restore --apply    # 执行还原最近一次（需先退出剪映）
+python3 src/jianying_gyro_roughcut.py --index 2 --restore --apply    # 执行还原最近一次（需先完全退出剪映）
 ```
 
-**为什么不要只手动覆盖 `.enc.bak` 一个文件？**
-因为剪映同时读 `draft_content.json.bak`、`template-2.tmp` 等多个镜像。只覆盖 `draft_content.json`，剪映会用剩下没还原的旧镜像把修改反覆盖回去。如果一定要手动拷文件，请参照 `.gyro_backup/manifest_<时间戳>.json` 清单里的 `"backup"` 和 `"target"` 字段一一对应覆盖（且先完全退出剪映）。
+**为什么不要只手动覆盖一个文件？**
+因为同一条时间线在剪映里同时对应多个镜像（如 `draft_content.json`、`draft_content.json.bak`、`template-2.tmp`）。只覆盖 `draft_content.json`，剪映可能用这条时间线剩下没还原的旧镜像把修改反覆盖回去。如果一定要手动拷文件，请参照 `.gyro_backup/manifest_<时间戳>.json` 清单里的 `"backup"` 和 `"target"` 字段一一对应覆盖（且先完全退出剪映）。
 
 > **隐私提醒**：`.gyro_backup` 内含明文草稿 `.plain.json`，记录了你的素材路径和草稿内容。请勿把整个 `.gyro_backup` 文件夹上传公开网络或附在 GitHub Issues 里。
 

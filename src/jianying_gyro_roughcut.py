@@ -11,6 +11,17 @@
 与素材所在文件夹、导入顺序、命名完全无关；以时间线绑定为准。
 无陀螺仪数据的素材保持原长不裁，报告里单独标注。
 
+草稿位置自动查找顺序：
+  1. 各平台默认草稿目录（JianyingPro / CapCut，含非系统盘用户目录）
+  2. 剪映自己的草稿总清单 root_meta_info.json（自动带出外置硬盘/自定义位置的草稿）
+  3. 用户配置 ~/.gyro_roughcut.json 里记住的自定义草稿根目录（菜单里拖入一次即自动记住）
+  4. 已挂载外置卷 / 移动硬盘的常见目录（macOS /Volumes/*，Windows 各盘符根目录浅扫）
+  5. 环境变量 JIANYING_DRAFT_ROOTS 及命令行 --draft-root
+
+草稿主文件同时兼容 draft_content.json（12.x 常见）与 draft_info.json（部分新版草稿）。
+多时间线保护：只读写当前主时间线（drafts_meta/project.json 或 Timelines/project.json 的 main_timeline_id）
+对应的镜像文件，绝不把某一条时间线的内容覆盖到其他时间线上。
+
 注意：剪映草稿加密格式随版本变化，目前仅在 macOS 剪映专业版 12.1.0 实测通过。
 其他系统/版本请先 --dry-run 验证，确认可解密后再 --apply。
 """
@@ -20,7 +31,9 @@ import datetime
 import glob
 import json
 import os
+import plistlib
 import shutil
+import string
 import subprocess
 import sys
 import time
@@ -29,92 +42,537 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import jianying_draft_crypto as C
-import gyro_roughcut as G
 from gyro_i18n import T, set_lang, detect_lang, get_lang
 
+# NOTE: gyro_roughcut (and numpy) are imported lazily inside main() only when analyzing footage.
+# This keeps --list / draft selection / --restore working even before numpy is installed.
 
-def _default_draft_roots():
-    """按平台返回常见的剪映草稿根目录；可用 JIANYING_DRAFT_ROOTS 覆盖（多路径用 os.pathsep 分隔）。"""
+
+# Content file names used across Jianying Pro desktop versions (prefer draft_content.json if both exist).
+CONTENT_FILENAMES = ("draft_content.json", "draft_info.json")
+# Mirror names inside a single timeline directory.
+MIRROR_NAMES = (
+    "draft_content.json", "draft_content.json.bak",
+    "draft_info.json", "draft_info.json.bak",
+    "template-2.tmp",
+)
+USER_CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".gyro_roughcut.json")
+
+
+def find_content_file(draft_dir):
+    """Return the primary timeline file path in draft_dir, or None."""
+    for fn in CONTENT_FILENAMES:
+        p = os.path.join(draft_dir, fn)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def _load_user_config():
+    try:
+        with open(USER_CONFIG_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_user_draft_roots(paths):
+    """Persist user-added draft root folders to ~/.gyro_roughcut.json. Returns merged list."""
+    cfg = _load_user_config()
+    existing = [x for x in cfg.get("jianying_draft_roots", []) if isinstance(x, str)]
+    merged = []
+    for p in list(paths) + existing:
+        rp = os.path.abspath(os.path.expanduser(p))
+        if rp not in merged:
+            merged.append(rp)
+    cfg["jianying_draft_roots"] = merged
+    try:
+        with open(USER_CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+    return merged
+
+
+def _platform_draft_roots():
+    """Pure platform default folders (regardless of whether they currently exist)."""
     home = os.path.expanduser("~")
-    roots = [
-        os.path.join(home, "Movies", "JianyingPro", "User Data", "Projects", "com.lveditor.draft"),
-        os.path.join(home, "Movies", "CapCut", "User Data", "Projects", "com.lveditor.draft"),
+    bases = [
+        os.path.join(home, "Movies", "JianyingPro"),
+        os.path.join(home, "Movies", "CapCut"),
     ]
     if sys.platform == "win32":
         local = os.environ.get("LOCALAPPDATA", os.path.join(home, "AppData", "Local"))
-        roots = [
-            os.path.join(local, "JianyingPro", "User Data", "Projects", "com.lveditor.draft"),
-            os.path.join(local, "CapCut", "User Data", "Projects", "com.lveditor.draft"),
-        ] + roots
+        roaming = os.environ.get("APPDATA", os.path.join(home, "AppData", "Roaming"))
+        bases = [
+            os.path.join(local, "JianyingPro"),
+            os.path.join(local, "CapCut"),
+            os.path.join(roaming, "JianyingPro"),
+            os.path.join(home, "Documents", "JianyingPro"),
+            os.path.join(home, "Documents", "CapCut"),
+        ] + bases
     elif sys.platform.startswith("linux"):
-        roots += [
-            os.path.join(home, ".local", "share", "JianyingPro", "User Data", "Projects", "com.lveditor.draft"),
-            os.path.join(home, ".local", "share", "CapCut", "User Data", "Projects", "com.lveditor.draft"),
+        bases += [
+            os.path.join(home, ".local", "share", "JianyingPro"),
+            os.path.join(home, ".local", "share", "CapCut"),
         ]
-    # 允许从环境变量指定外接盘 / 自定义草稿位置
+    roots = []
+    for b in bases:
+        roots.append(os.path.join(b, "User Data", "Projects", "com.lveditor.draft"))
+        roots.append(os.path.join(b, "Projects", "com.lveditor.draft"))
+        roots.append(os.path.join(b, "User Data", "Projects"))
+    # Common custom/default "JianyingPro Drafts" folders on Desktop/Documents/Downloads
+    for parent in (os.path.join(home, "Documents"), os.path.join(home, "Movies"),
+                   os.path.join(home, "Desktop"), home):
+        roots.append(os.path.join(parent, "JianyingPro Drafts"))
+    return roots
+
+
+def _looks_like_draft_root(r):
+    """A draft root contains subdirectories that hold draft_content.json or draft_info.json, or root_meta_info.json."""
+    if not os.path.isdir(r):
+        return False
+    if os.path.isfile(os.path.join(r, "root_meta_info.json")):
+        return True
+    try:
+        entries = sorted(os.listdir(r))[:2000]
+    except Exception:
+        return False
+    for name in entries:
+        if name.startswith("."):
+            continue
+        d = os.path.join(r, name)
+        if os.path.isdir(d) and find_content_file(d):
+            return True
+    return False
+
+
+def _index_file_candidates(default_roots):
+    """All known Jianying index / mapping files that record draft paths."""
+    cands = []
+    seen = set()
+
+    def _add(p):
+        ap = os.path.abspath(p)
+        if ap not in seen:
+            seen.add(ap)
+            cands.append(ap)
+
+    # Directories where User Data may live (so Config/LocalDraftFolder sits next to Projects)
+    user_data_dirs = []
+    for dr in default_roots:
+        norm = dr.replace("\\", "/")
+        if "/Projects/" in norm:
+            ud = dr[:norm.index("/Projects/")]
+            if ud not in user_data_dirs:
+                user_data_dirs.append(ud)
+    for ud in user_data_dirs:
+        _add(os.path.join(ud, "Config", "LocalDraftFolder", "draft_folder_mappings.json"))
+        _add(os.path.join(ud, "Projects", "com.lveditor.draft", "root_meta_info.json"))
+        _add(os.path.join(ud, "Projects", "root_meta_info.json"))
+    for dr in default_roots:
+        _add(os.path.join(dr, "root_meta_info.json"))
+        _add(os.path.join(os.path.dirname(dr), "root_meta_info.json"))
+        _add(os.path.join(dr, "com.lveditor.draft", "root_meta_info.json"))
+    # Also check default LocalDraftFolder locations explicitly even if base root doesn't exist
+    home = os.path.expanduser("~")
+    local_ud = os.path.join(os.environ.get("LOCALAPPDATA", os.path.join(home, "AppData", "Local")),
+                            "JianyingPro", "User Data") if sys.platform == "win32" else \
+        os.path.join(home, "Movies", "JianyingPro", "User Data")
+    _add(os.path.join(local_ud, "Config", "LocalDraftFolder", "draft_folder_mappings.json"))
+    _add(os.path.join(local_ud, "Projects", "com.lveditor.draft", "root_meta_info.json"))
+    return cands
+
+
+def _roots_from_root_meta(default_roots):
+    """Read Jianying's own root_meta_info.json and draft_folder_mappings.json to find cross-drive drafts."""
+    found = []
+
+    def _add(p):
+        if p and p not in found:
+            found.append(p)
+
+    for idx_path in _index_file_candidates(default_roots):
+        if not os.path.isfile(idx_path):
+            continue
+        try:
+            with open(idx_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        draft_paths = []
+        if isinstance(data.get("all_draft_store"), list):
+            for it in data["all_draft_store"]:
+                if isinstance(it, dict) and it.get("draft_fold_path"):
+                    draft_paths.append(it["draft_fold_path"])
+        if isinstance(data.get("mappings"), list):
+            for it in data["mappings"]:
+                if isinstance(it, dict) and it.get("draftPath"):
+                    draft_paths.append(it["draftPath"])
+        if isinstance(data.get("root_path"), str) and os.path.isdir(data["root_path"]):
+            rp = data["root_path"]
+            if _looks_like_draft_root(rp):
+                _add(rp)
+        for fp in draft_paths:
+            if not fp or ".recycle_bin" in fp or ".Trash" in fp:
+                continue
+            fp = os.path.abspath(os.path.expanduser(fp))
+            # fp may itself be the draft folder, or a container folder holding drafts
+            if not os.path.isdir(fp):
+                continue
+            if find_content_file(fp):
+                _add(fp)
+                parent = os.path.dirname(fp)
+                if _looks_like_draft_root(parent):
+                    _add(parent)
+            elif _looks_like_draft_root(fp):
+                _add(fp)
+    return found
+
+
+def _roots_from_external_volumes():
+    """Shallow scan of external/removable volumes for common draft root folders."""
+    found = []
+    search_rel = [
+        "JianyingPro Drafts", "JianyingPro/User Data/Projects/com.lveditor.draft",
+        "JianyingPro/User Data/Projects", "剪映草稿", "剪映专业版草稿",
+        "剪映数据/JianyingPro Drafts", "剪映数据",
+    ]
+    mount_bases = []
+    if sys.platform == "darwin":
+        vol_dir = "/Volumes"
+        if os.path.isdir(vol_dir):
+            for n in os.listdir(vol_dir):
+                if n == "Macintosh HD":
+                    continue
+                mount_bases.append(os.path.join(vol_dir, n))
+    elif sys.platform == "win32":
+        for letter in string.ascii_uppercase:
+            drive = f"{letter}:\\"
+            if os.path.isdir(drive):
+                mount_bases.append(drive)
+    for base in mount_bases:
+        for rel in search_rel:
+            cand = os.path.join(base, rel)
+            if os.path.isdir(cand) and _looks_like_draft_root(cand) and cand not in found:
+                found.append(cand)
+    return found
+
+
+def _default_draft_roots(extra=None, include_external=True):
+    """Return ordered, deduplicated draft root directories that exist and contain drafts (or index)."""
+    base_roots = _platform_draft_roots()
+    # Also check parent 'Projects' directories explicitly
+    roots = list(base_roots)
+    for r in list(base_roots):
+        if r.endswith("com.lveditor.draft"):
+            if r not in roots:
+                roots.insert(0, r)
+
+    ordered = []
+    def _add(p):
+        p = os.path.abspath(os.path.expanduser(p))
+        if p in ordered or not os.path.isdir(p):
+            return
+        # Only keep directories that look like a draft container (avoid scanning random folders)
+        if _looks_like_draft_root(p) or os.path.isfile(os.path.join(p, "draft_content.json")) or find_content_file(p):
+            ordered.append(p)
+
+    # 1. Env variable first (explicit user override)
     env = os.environ.get("JIANYING_DRAFT_ROOTS", "")
     if env:
-        roots = [p.strip() for p in env.split(os.pathsep) if p.strip()] + roots
-    # 去重且只保留存在的目录
-    out, seen = [], set()
-    for r in roots:
-        r = os.path.abspath(os.path.expanduser(r))
-        if r not in seen and os.path.isdir(r):
-            out.append(r)
-            seen.add(r)
-    return out
+        for p in env.split(os.pathsep):
+            if p.strip():
+                _add(p.strip())
+    # 2. CLI extra roots
+    for p in (extra or []):
+        if p:
+            _add(p)
+    # 3. Saved user config roots
+    for p in _load_user_config().get("jianying_draft_roots", []):
+        _add(p)
+    # 4. Platform default roots + roots discovered via Jianying's root_meta_info.json
+    for p in base_roots:
+        _add(p)
+    for p in _roots_from_root_meta(base_roots):
+        _add(p)
+    # 5. External volume scan (best-effort, fast shallow scan)
+    if include_external:
+        for p in _roots_from_external_volumes():
+            _add(p)
+    return ordered
 
 
 DESKTOP = os.path.join(os.path.expanduser("~"), "Desktop")
 
 
+def _is_direct_timeline_mirror(p):
+    """True if p is a direct child draft_content.json of a draft (not inside Timelines/<id>/ or subdraft/)."""
+    return os.path.basename(p) in CONTENT_FILENAMES and os.path.isfile(p)
+
+
 def discover_drafts(roots=None):
-    """返回 [(draft_name, draft_dir, mtime, n_video_segments)]，按修改时间倒序。"""
-    out = []
-    seen = set()
-    for root in (roots if roots is not None else _default_draft_roots()):
+    """返回 [(draft_name, draft_dir, mtime, n_video_segments)]，按修改时间倒序，去重。
+
+    与 scan_drafts_with_status 共用同一套遍历逻辑，确保 --list 序号与 --index N 严格一一对应。
+    """
+    return scan_drafts_with_status(roots)[0]
+
+
+def _append_draft(out, seen_real, d, errors=None):
+    real = os.path.realpath(d)
+    if real in seen_real:
+        return
+    p = find_content_file(d)
+    if not p:
+        return
+    name = os.path.basename(d.rstrip("/\\"))
+    seen_real.add(real)
+    try:
+        doc = C.load_json(p)
+        nv = sum(len(t.get("segments", [])) for t in doc.get("tracks", []) if t.get("type") == "video")
+        if nv == 0 and not doc.get("tracks"):
+            if errors is not None:
+                errors.append((name, d, "empty"))
+            return
+        # Use effective modification time: main_timeline project.json update_time or draft_meta_info
+        mt = max(
+            [os.path.getmtime(p)]
+            + [os.path.getmtime(f) for f in (
+                os.path.join(d, "Timelines", "project.json"),
+                os.path.join(d, "draft_meta_info.json"),
+            ) if os.path.isfile(f)]
+        )
+        out.append((name, d, mt, nv))
+    except Exception as e:
+        if errors is not None:
+            errors.append((name, d, f"{type(e).__name__}: {str(e)[:120]}"))
+
+
+def scan_drafts_with_status(roots):
+    """Return (readable_drafts, unreadable_items). Used to distinguish wrong path vs unsupported encryption."""
+    readable = []
+    errors = []
+    seen_real = set()
+    use_roots = roots if roots is not None else _default_draft_roots()
+    for root in use_roots:
+        if not root:
+            continue
+        root = os.path.abspath(os.path.expanduser(root))
+        if os.path.isfile(root):
+            if _is_direct_timeline_mirror(root):
+                d = os.path.dirname(root)
+                if os.path.realpath(d) not in seen_real:
+                    _append_draft(readable, seen_real, d, errors)
+            continue
         if not os.path.isdir(root):
             continue
-        for name in sorted(os.listdir(root)):
-            if name.startswith("."):
+        if find_content_file(root):
+            if os.path.realpath(root) not in seen_real:
+                _append_draft(readable, seen_real, root, errors)
+            continue
+        try:
+            names = sorted(os.listdir(root))
+        except Exception:
+            continue
+        for name in names:
+            if name.startswith(".") or name in ("Timelines", "drafts_meta", "subdraft", "Resources", ".recycle_bin"):
                 continue
             d = os.path.join(root, name)
-            p = os.path.join(d, "draft_content.json")
-            if not os.path.isfile(p) or d in seen:
+            if not os.path.isdir(d):
                 continue
-            seen.add(d)
+            if find_content_file(d) and os.path.realpath(d) not in seen_real:
+                _append_draft(readable, seen_real, d, errors)
+    readable.sort(key=lambda x: x[2], reverse=True)
+    return readable, errors
+
+
+def _all_candidate_roots_for_picker(extra_roots=None):
+    """Used by menu to explain which folders were searched and to resolve user-dropped paths."""
+    base = _platform_draft_roots()
+    saved = _load_user_config().get("jianying_draft_roots", [])
+    meta = _roots_from_root_meta(base)
+    return saved, base, meta, (extra_roots or [])
+
+
+def get_main_timeline_id(draft_dir):
+    """Return main_timeline_id from Timelines/project.json (or drafts_meta/project.json) if present, else None."""
+    for rel in (os.path.join("Timelines", "project.json"), os.path.join("drafts_meta", "project.json")):
+        p = os.path.join(draft_dir, rel)
+        if os.path.isfile(p):
             try:
-                doc = C.load_json(p)
-                nv = sum(len(t.get("segments", [])) for t in doc.get("tracks", []) if t.get("type") == "video")
-                out.append((name, d, os.path.getmtime(p), nv))
+                with open(p, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                mid = data.get("main_timeline_id")
+                if isinstance(mid, str) and mid.strip():
+                    return mid.strip()
             except Exception:
+                pass
+    return None
+
+
+def _timeline_dir_for_id(draft_dir, tid):
+    """Locate the Timelines/<sub> directory whose timeline id == tid."""
+    for base_name in ("Timelines", "drafts_meta"):
+        base = os.path.join(draft_dir, base_name)
+        if not os.path.isdir(base):
+            continue
+        direct = os.path.join(base, tid)
+        if os.path.isdir(direct):
+            return direct
+        try:
+            subs = os.listdir(base)
+        except Exception:
+            continue
+        for s in subs:
+            sp = os.path.join(base, s)
+            if not os.path.isdir(sp):
                 continue
-    out.sort(key=lambda x: x[2], reverse=True)
-    return out
+            for fn in CONTENT_FILENAMES:
+                fp = os.path.join(sp, fn)
+                if os.path.isfile(fp):
+                    try:
+                        doc = C.load_json(fp)
+                        if doc.get("id") == tid:
+                            return sp
+                    except Exception:
+                        pass
+    return None
 
 
-def pick_draft(spec, roots=None, index=None):
+def _file_matches_timeline(path, expected_id):
+    """True if `path` belongs to timeline `expected_id` (by id field, or filename stem)."""
+    if not os.path.isfile(path):
+        return False
+    # template.tmp is a temp file, often stale/empty; skip if not matching
+    try:
+        doc = C.load_json(path)
+        fid = doc.get("id")
+        if fid:
+            return fid == expected_id
+        return False
+    except Exception:
+        # If encrypted with unknown scheme, never blindly overwrite it — leave untouched.
+        return False
+
+
+def resolve_draft_context(draft_dir):
+    """Given a draft folder (or a Timelines/<uuid> subfolder), return (project_root_dir, content_path, label).
+
+    project_root_dir is where .gyro_backup lives and against which relative backup paths are computed.
+    label is human-friendly ("草稿名" or "草稿名 / 时间线名").
+    """
+    draft_dir = os.path.abspath(draft_dir)
+    parent_dir = os.path.dirname(draft_dir)
+    if os.path.basename(parent_dir) in ("Timelines", "drafts_meta"):
+        project_root = os.path.dirname(parent_dir)
+        tid = os.path.basename(draft_dir)
+        tl_name = None
+        pj = os.path.join(parent_dir, "project.json")
+        if os.path.isfile(pj):
+            try:
+                pdata = json.load(open(pj, "r", encoding="utf-8"))
+                for t in pdata.get("timelines", []):
+                    if t.get("id") == tid:
+                        tl_name = t.get("name")
+                        break
+            except Exception:
+                pass
+        base_label = os.path.basename(project_root.rstrip("/\\"))
+        label = f"{base_label} / {tl_name}" if tl_name else f"{base_label} / {tid}"
+        content_path = find_content_file(draft_dir)
+        return project_root, content_path, label
+    return draft_dir, find_content_file(draft_dir), os.path.basename(draft_dir.rstrip("/\\"))
+
+
+def collect_timeline_mirror_files(project_root, content_path, doc):
+    """Collect ONLY mirror files belonging to THIS timeline (never overwrite sibling timelines).
+
+    project_root: top-level draft folder (where draft_content.json lives for the main timeline).
+    Returns a list of file paths to keep in sync with `doc`.
+    """
+    tid = doc.get("id")
+    main_tid = get_main_timeline_id(project_root)
+    targets = []
+
+    def _add_if_matches(p):
+        if not os.path.isfile(p):
+            return
+        if os.path.abspath(p) == os.path.abspath(content_path):
+            if p not in targets:
+                targets.append(p)
+            return
+        if _file_matches_timeline(p, tid):
+            if p not in targets:
+                targets.append(p)
+
+    # 1. Root-level files mirror main_timeline_id. Only sync them if this IS the main timeline.
+    if main_tid is None or tid == main_tid:
+        for fn in MIRROR_NAMES:
+            _add_if_matches(os.path.join(project_root, fn))
+
+    # 2. The matching Timelines/<sub>/ directory for this timeline id (never touch other timeline ids).
+    sub_dir = _timeline_dir_for_id(project_root, tid)
+    if sub_dir is None and os.path.basename(os.path.dirname(content_path)) in ("Timelines", "drafts_meta"):
+        sub_dir = os.path.dirname(content_path)
+    if sub_dir:
+        for fn in MIRROR_NAMES:
+            _add_if_matches(os.path.join(sub_dir, fn))
+
+    # 3. Ensure content_path itself is present
+    if content_path not in targets:
+        targets.insert(0, content_path)
+    return targets
+
+
+def _build_search_roots(extra_roots=None):
+    """Single source of truth for root ordering so --list and --index N always agree."""
+    extra = [os.path.abspath(os.path.expanduser(x)) for x in (extra_roots or []) if x]
+    return _default_draft_roots(extra=extra)
+
+
+def pick_draft(spec, roots=None, index=None, extra_roots=None):
+    search_roots = list(roots) if roots is not None else _build_search_roots(extra_roots)
     if index is not None:
-        ds = discover_drafts(roots)
+        ds = discover_drafts(search_roots)
         if index < 1 or index > min(len(ds), 30):
             raise IndexError(T(f"草稿序号 {index} 超出范围（当前列表共 {min(len(ds), 30)} 条）", f"Draft index {index} out of range (showing {min(len(ds), 30)} drafts)"))
         _, d, _, _ = ds[index - 1]
         return d, os.path.basename(d.rstrip(os.sep))
     if spec:
-        p = os.path.abspath(os.path.expanduser(spec))
-        if os.path.isfile(p) and os.path.basename(p) == "draft_content.json":
+        p = os.path.abspath(os.path.expanduser(spec.strip().strip('"').strip("'")))
+        if os.path.isfile(p) and os.path.basename(p) in MIRROR_NAMES:
             return os.path.dirname(p), os.path.basename(os.path.dirname(p))
-        if os.path.isdir(p) and os.path.isfile(os.path.join(p, "draft_content.json")):
+        if os.path.isdir(p) and find_content_file(p):
+            # Exact draft folder (or a specific Timelines/<uuid> folder) passed directly.
             return p, os.path.basename(p.rstrip("/\\"))
-        hits = [x for x in discover_drafts(roots) if spec.lower() in x[0].lower()]
+        if os.path.isdir(p):
+            # User passed a parent folder that contains multiple drafts: pick most recently edited inside it
+            # only after registering that folder so subsequent runs auto-discover it.
+            sub_ds = discover_drafts([p])
+            if sub_ds:
+                save_user_draft_roots([p])
+                all_ds = discover_drafts([p] + search_roots)
+                return all_ds[0][1], all_ds[0][0]
+        hits = [x for x in discover_drafts(search_roots) if spec.lower() in x[0].lower()]
         if hits:
             return hits[0][1], hits[0][0]
-        raise FileNotFoundError(T(f"找不到草稿：{spec}", f"Draft not found: {spec}"))
-    ds = discover_drafts(roots)
-    if not ds:
         raise FileNotFoundError(T(
-        "没找到可解密的剪映草稿；若草稿在自定义位置，设置环境变量 JIANYING_DRAFT_ROOTS 或直接传草稿文件夹路径",
-        "No readable Jianying draft found. If your drafts are in a custom folder, pass the draft folder path directly or set JIANYING_DRAFT_ROOTS. Note: draft decryption is only tested on Jianying Pro 12.1.0 (macOS)."))
+            f"找不到草稿：{spec}（该路径下未找到可读取的 draft_content.json / draft_info.json）",
+            f"Draft not found: {spec} (no readable draft_content.json or draft_info.json in that folder)"))
+    ds = discover_drafts(search_roots)
+    if not ds:
+        _, errs = scan_drafts_with_status(search_roots)
+        if errs:
+            raise FileNotFoundError(T(
+                f"找到了 {len(errs)} 个草稿文件夹，但全部无法离线解密（例如：{errs[0][0]}，{errs[0][1]}）。当前剪映版本的草稿加密格式可能尚未支持，草稿未被改动。",
+                f"Found {len(errs)} draft folder(s) but none could be decrypted (e.g. {errs[0][0]} at {errs[0][1]}). This Jianying version's encryption may not be supported yet. Draft was NOT modified."))
+        raise FileNotFoundError(T(
+            "没找到剪映草稿（自动查找了默认目录、剪映索引和外置盘常见目录）。请在菜单里把草稿文件夹拖进来，或在剪映设置里查看草稿保存位置。",
+            "No Jianying drafts found (searched default folders, Jianying's index, and external drives). Use the menu to drag your draft folder in, or check Jianying Settings for its draft location."))
     return ds[0][1], ds[0][0]
 
 
@@ -139,7 +597,7 @@ def re_full_ts(ts):
     return (ts[:8] + ts[9:]).isdigit()
 
 
-def restore_draft(backup_dir, draft_dir, ts):
+def restore_draft(backup_dir, project_root, ts):
     """Restore all mirror files from one backup batch. Returns (written_paths, missing_targets)."""
     manifest_path = os.path.join(backup_dir, f"manifest_{ts}.json")
     entries = []
@@ -150,30 +608,32 @@ def restore_draft(backup_dir, draft_dir, ts):
             entries.append((item["backup"], item["target"]))
     else:
         # Fallback for backups created before manifest files existed: match known mirror locations
-        candidates = [
-            ("draft_content.json", "draft_content.json", f"draft_content.json.{ts}.enc.bak"),
-            ("draft_content.json.bak", "draft_content.json.bak", f"draft_content.json.bak.{ts}.bak"),
-            ("template-2.tmp", "template-2.tmp", f"template-2.tmp.{ts}.bak"),
-        ]
-        for tp in glob.glob(os.path.join(draft_dir, "Timelines", "*")):
-            if not os.path.isdir(tp):
-                continue
-            sub = os.path.relpath(tp, draft_dir).replace(os.sep, "/")
-            key = sub.replace("/", "_")
-            candidates.append((f"{sub}/draft_content.json", f"{sub}/draft_content.json", f"{key}_draft_content.json.{ts}.bak"))
-            candidates.append((f"{sub}/template-2.tmp", f"{sub}/template-2.tmp", f"{key}_template-2.tmp.{ts}.bak"))
-        for orig_rel, target_rel, bak_name in candidates:
+        rels = list(MIRROR_NAMES)
+        for base_name in ("Timelines", "drafts_meta"):
+            for tp in glob.glob(os.path.join(project_root, base_name, "*")):
+                if not os.path.isdir(tp):
+                    continue
+                sub = os.path.relpath(tp, project_root).replace(os.sep, "/")
+                for fn in MIRROR_NAMES:
+                    rels.append(f"{sub}/{fn}")
+        for target_rel in rels:
+            key = target_rel.replace("/", "_").replace("\\", "_")
+            bak_name = f"{key}.{ts}.bak"
             if os.path.isfile(os.path.join(backup_dir, bak_name)):
                 entries.append((bak_name, target_rel))
+        # Also support legacy .enc.bak naming
+        legacy = f"draft_content.json.{ts}.enc.bak"
+        if not entries and os.path.isfile(os.path.join(backup_dir, legacy)):
+            entries.append((legacy, "draft_content.json"))
 
     restored, missing = [], []
     safety_ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     safety_dir = os.path.join(backup_dir, f"before_restore_{safety_ts}")
     for bak_name, target_rel in entries:
         src = os.path.join(backup_dir, bak_name)
-        dst = os.path.normpath(os.path.join(draft_dir, target_rel))
-        # Ensure target stays inside draft_dir (guard against malicious manifest paths)
-        if os.path.commonpath([os.path.abspath(dst), os.path.abspath(draft_dir)]) != os.path.abspath(draft_dir):
+        dst = os.path.normpath(os.path.join(project_root, target_rel))
+        # Ensure target stays inside project_root (guard against malicious manifest paths)
+        if os.path.commonpath([os.path.abspath(dst), os.path.abspath(project_root)]) != os.path.abspath(project_root):
             continue
         if not os.path.isfile(src):
             missing.append(bak_name)
@@ -194,7 +654,7 @@ def restore_draft(backup_dir, draft_dir, ts):
 
 
 def jianying_main_running():
-    """检测剪映主进程是否在运行（不带辅助进程）。"""
+    """检测剪映主进程是否在运行（排除后台托盘助手 TrayHelper 等）。"""
     try:
         if sys.platform == "win32":
             r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq JianyingPro.exe"],
@@ -202,7 +662,8 @@ def jianying_main_running():
             return "JianyingPro.exe" in r.stdout
         r = subprocess.run(["pgrep", "-fl", "VideoFusion-macOS.app/Contents/MacOS/VideoFusion-macOS"],
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5)
-        return any("Helper" not in line and "crash" not in line.lower() for line in r.stdout.splitlines())
+        return any("Helper" not in line and "Tray" not in line and "crash" not in line.lower()
+                   for line in r.stdout.splitlines())
     except Exception:
         return False
 
@@ -234,25 +695,44 @@ def main():
     if args.lang:
         set_lang(args.lang)
 
-    roots = _default_draft_roots() + [os.path.abspath(os.path.expanduser(x)) for x in (args.draft_root or [])]
-    extra = []
-    for r in roots:
-        if os.path.isfile(os.path.join(r, "draft_content.json")):
-            extra.append(os.path.dirname(r))
-    roots += extra
+    roots = _build_search_roots(args.draft_root)
     if args.list:
-        ds = discover_drafts(roots)
-        print(T(f"找到 {len(ds)} 个可解密草稿：", f"Found {len(ds)} readable drafts:"))
+        ds, errs = scan_drafts_with_status(roots)
+        print(T(f"找到 {len(ds)} 个可读取草稿：", f"Found {len(ds)} readable drafts:"))
         for i, (name, d, mt, nv) in enumerate(ds[:30], 1):
             ts = datetime.datetime.fromtimestamp(mt).strftime("%Y-%m-%d %H:%M")
             lbl = T("视频段", "video clips")
             print(f"  {i:2d}. {name:24s}  {ts}  {lbl}={nv:4d}  {d}")
+        if errs and any("pycryptodome" in str(e[2]).lower() for e in errs):
+            print(T("\n[缺少运行组件] 已找到草稿文件，但当前 Python 缺少 pycryptodome，暂时无法读取草稿内容。",
+                    "\n[Missing package] Draft files were found, but pycryptodome is not installed for this Python."))
+            print(T("请运行：python3 -m pip install --user pycryptodome   （Windows 用：python -m pip install pycryptodome）",
+                    "Run: python3 -m pip install --user pycryptodome   (Windows: python -m pip install pycryptodome)"))
+        elif errs:
+            print(T(f"\n另外找到 {len(errs)} 个草稿文件夹但无法离线解密（不列入上方可选序号）：",
+                    f"\nAlso found {len(errs)} draft folder(s) that cannot be decrypted offline (not selectable above):"))
+            for name, d, err in errs[:8]:
+                print(f"  - {name}: {err}")
+                print(f"    {d}")
+        print(T("提示：可用 --index 序号 选择上面任意草稿；若列表里没有你的草稿，可把草稿文件夹路径直接作为第一个参数传入，或用 --draft-root 指定总目录。",
+                "Tip: pass --index N to pick one above. If yours is missing, pass its folder path directly or use --draft-root to point to its parent folder."))
+        if not ds:
+            print(T("\n已搜索以下位置（均未发现可解密的草稿）：", "\nSearched the following locations (no decryptable drafts found):"))
+            for r in roots:
+                print("  -", r)
+            print(T("提示：若草稿在自定义位置/移动硬盘，可把草稿总文件夹路径作为参数传入，例如 --draft-root \"D:\\草稿\"。",
+                    "Tip: if your drafts live in a custom location/drive, pass --draft-root \"/path/to/drafts\"."))
         return 0
 
-    draft_dir, draft_name = pick_draft(args.draft, roots, index=args.index)
+    draft_dir, _ = pick_draft(args.draft, roots, index=args.index)
+    project_root, content_path, draft_name = resolve_draft_context(draft_dir)
 
     if args.restore is not None:
-        backup_dir = args.backup or os.path.join(draft_dir, ".gyro_backup")
+        # Backup location: prefer the project_root .gyro_backup; fallback to draft_dir/.gyro_backup if different
+        candidates_b = [os.path.join(project_root, ".gyro_backup")]
+        if os.path.realpath(project_root) != os.path.realpath(draft_dir):
+            candidates_b.append(os.path.join(draft_dir, ".gyro_backup"))
+        backup_dir = args.backup or next((b for b in candidates_b if find_backup_timestamps(b)), candidates_b[0])
         stamps = find_backup_timestamps(backup_dir)
         if not stamps:
             raise FileNotFoundError(T(f"草稿「{draft_name}」下没有找到备份（{backup_dir}）",
@@ -267,7 +747,6 @@ def main():
         if not args.apply:
             print(T("当前为只读预览（未改动文件）。确认后加 --apply 执行还原（或加 --apply 一起使用）。",
                     "Read-only preview (nothing changed). Add --apply to perform the restore."))
-            _, _, = 0, 0
             mpath = os.path.join(backup_dir, f"manifest_{ts_use}.json")
             if os.path.isfile(mpath):
                 data = json.load(open(mpath, encoding="utf-8"))
@@ -280,7 +759,7 @@ def main():
             print(T("[中止] 剪映正在运行，还原会被其内存状态覆盖。请先完全退出剪映再运行。",
                     "[Aborted] Jianying Pro is running and would overwrite the restored draft. Please quit Jianying Pro completely first."))
             return 4
-        restored, missing = restore_draft(backup_dir, draft_dir, ts_use)
+        restored, missing = restore_draft(backup_dir, project_root, ts_use)
         print(T(f"已成功还原 {len(restored)} 个草稿文件：{', '.join(restored)}",
                 f"Successfully restored {len(restored)} draft files: {', '.join(restored)}"))
         if missing:
@@ -290,7 +769,10 @@ def main():
                 "The pre-restore state was also saved under .gyro_backup/before_restore_*. You can now open Jianying Pro to check."))
         return 0
 
-    content_path = os.path.join(draft_dir, "draft_content.json")
+    if not content_path or not os.path.isfile(content_path):
+        print(T(f"[错误] 在 {draft_dir} 下未找到 draft_content.json 或 draft_info.json",
+                f"[Error] Neither draft_content.json nor draft_info.json found in {draft_dir}"))
+        return 1
     print("=" * 76)
     print(T(f"  剪映时间线陀螺仪粗剪（不增稳 / 零渲染）  草稿：{draft_name}",
             f"  Jianying Timeline Gyro Rough Cut (no stabilization / zero render)  Draft: {draft_name}"))
@@ -313,6 +795,7 @@ def main():
     cfg = dict(lead_in=args.lead_in, tail_out=args.tail_out,
                target_max_len=args.max_len, min_ok_len=args.min_len,
                thr_in=args.thr_in, thr_out=args.thr_out)
+    import gyro_roughcut as G
     from rtmd_gyro import open_rtmd_index
 
     t0 = time.time()
@@ -435,34 +918,33 @@ def main():
                 "       Please quit Jianying Pro completely first (or use the launcher to auto-quit and reopen). Draft unchanged."))
         return 4
 
-    backup_dir = args.backup or os.path.join(draft_dir, ".gyro_backup")
+    backup_dir = args.backup or os.path.join(project_root, ".gyro_backup")
     os.makedirs(backup_dir, exist_ok=True)
-    bak_enc = os.path.join(backup_dir, f"draft_content.json.{ts}.enc.bak")
-    bak_plain = os.path.join(backup_dir, f"draft_content.{ts}.plain.json")
+    bak_enc = os.path.join(backup_dir, f"{os.path.basename(content_path)}.{ts}.enc.bak")
+    bak_plain = os.path.join(backup_dir, f"{os.path.splitext(os.path.basename(content_path))[0]}.{ts}.plain.json")
     shutil.copy2(content_path, bak_enc)
     with open(bak_plain, "w", encoding="utf-8") as f:
         f.write(C.decrypt_text(open(content_path, encoding="utf-8").read()))
-    mirrors = [content_path,
-               os.path.join(draft_dir, "draft_content.json.bak"),
-               os.path.join(draft_dir, "template-2.tmp")]
-    mirrors += glob.glob(os.path.join(draft_dir, "Timelines", "*", "draft_content.json"))
-    mirrors += glob.glob(os.path.join(draft_dir, "Timelines", "*", "template-2.tmp"))
+    # Only sync mirror files belonging to THIS timeline (never overwrite sibling timelines).
+    mirrors = collect_timeline_mirror_files(project_root, content_path, doc)
     written = []
     manifest_files = []
     for m in mirrors:
         if os.path.isfile(m):
-            rel_fs = os.path.relpath(m, draft_dir)
-            rel_key = rel_fs.replace("/", "_").replace("\\", "_")
-            bak_name = rel_key + f".{ts}.bak"
+            rel_fs = os.path.relpath(m, project_root)
+            # Backup using clean relative-path filename so manifest restore works for any folder depth
+            bak_name = rel_fs.replace("/", "_").replace("\\", "_") + f".{ts}.bak"
             shutil.copy2(m, os.path.join(backup_dir, bak_name))
-            C.save_json_atomic(m, doc, encrypted=True)
+            # Preserve whether original mirror was plaintext or encrypted
+            was_enc = C.is_encrypted(m)
+            C.save_json_atomic(m, doc, encrypted=was_enc)
             written.append(rel_fs)
             manifest_files.append({"backup": bak_name, "target": rel_fs})
     manifest_path = os.path.join(backup_dir, f"manifest_{ts}.json")
     with open(manifest_path, "w", encoding="utf-8") as mf:
         json.dump({"ts": ts, "files": manifest_files}, mf, ensure_ascii=False, indent=2)
-    print(T(f"已写回草稿（{len(written)} 处镜像同步）：{', '.join(written)}",
-            f"Draft written ({len(written)} mirrors synced): {', '.join(written)}"))
+    print(T(f"已写回草稿「{draft_name}」（同步 {len(written)} 个本时间线镜像文件，其他时间线未触碰）：{', '.join(written)}",
+            f"Draft '{draft_name}' written ({len(written)} mirrors of THIS timeline synced; other timelines untouched): {', '.join(written)}"))
     print(T(f"原文件备份：{bak_enc}", f"Encrypted backup: {bak_enc}"))
     print(T(f"明文备份  ：{bak_plain}", f"Plaintext backup: {bak_plain}"))
     print(T("打开剪映即可看到按陀螺仪裁好的粗剪时间线（零渲染，原素材只读）。",
@@ -476,11 +958,18 @@ def _run():
     except KeyboardInterrupt:
         print(T("\n已取消，草稿未改动。", "\nCancelled. Draft unchanged."))
         return 130
+    except FileNotFoundError as e:
+        print("\n" + "!" * 60)
+        print(T("[未找到草稿] ", "[Draft not found] ") + str(e))
+        print(T("如果你确认草稿存在，请把草稿文件夹（或存放草稿的总文件夹）路径作为参数传入，或在菜单中拖入路径。",
+                "If you know your drafts exist, pass the draft folder (or parent folder of drafts) as an argument, or drag it into the menu prompt."))
+        print("!" * 60)
+        return 1
     except Exception as e:
         print("\n" + "!" * 60)
-        print(T("[出错，未修改草稿] ", "[Error - draft was NOT modified] ") + str(e))
-        print(T("提示：剪映草稿加密格式目前仅在 macOS 剪映专业版 12.1.0 实测通过；其他版本/Windows 可能无法离线解密，可先试 --dry-run 或改用导出报告方式。",
-                "Note: draft decryption is only verified on Jianying Pro 12.1.0 (macOS). Other versions / Windows drafts may not be decryptable. Your original draft was not touched."))
+        print(T("[出错，未修改草稿] ", "[Error - draft was NOT modified] ") + f"{type(e).__name__}: {e}")
+        print(T("提示：剪映草稿加密格式目前仅在 macOS 剪映专业版 12.1.0 实测通过；其他版本/Windows 可能无法离线解密，可先试 --dry-run 验证。",
+                "Note: draft decryption is only verified on Jianying Pro 12.1.0 (macOS). Other versions / Windows drafts may not be decryptable. Please verify with --dry-run first."))
         print("!" * 60)
         return 1
 

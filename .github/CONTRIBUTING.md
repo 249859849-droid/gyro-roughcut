@@ -12,7 +12,7 @@ Issues, pull requests, and camera compatibility reports are very welcome — Eng
 - Do not introduce AI/cloud network calls or commercial proprietary SDK dependencies.
 - If you add a new Python dependency, update `requirements.txt` accordingly and explain why.
 - Keep the **Chinese and English behavior in sync** (`gyro_i18n.py` `T(...)` helper). Do not break the default Chinese CSV headers/output, and verify `--lang en` produces clean English messages.
-- If modifying Jianying draft handling, preserve the **backup + all-mirror sync + round-trip verification** logic.
+- If modifying Jianying draft handling, preserve the **backup + same-timeline mirror sync (never overwrite sibling timelines) + round-trip verification** logic.
 - Before pushing, sanity check syntax and dry-run behavior:
   ```bash
   python3 -m py_compile src/*.py
@@ -38,7 +38,7 @@ Issues, pull requests, and camera compatibility reports are very welcome — Eng
 - 不要引入 AI / 云端网络请求 / 商业 SDK 依赖。
 - 新增外部依赖请同步更新 `requirements.txt`。
 - 新增界面文字请用 `gyro_i18n.py` 的 `T("中文", "English")` 做双语，保证默认中文体验不破坏、`--lang en` 输出干净英文。
-- 涉及剪映草稿格式时，请先确认不影响已有的备份、全镜像同步与回环自检逻辑。
+- 涉及剪映草稿格式时，请先确认不影响已有的备份、同一时间线镜像同步（不覆盖其他子时间线）与回环自检逻辑。
 - 提交前跑一下语法检查与 `--help`：
   ```bash
   python3 -m py_compile src/*.py
