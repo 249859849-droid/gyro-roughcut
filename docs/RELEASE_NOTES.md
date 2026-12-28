@@ -1,5 +1,19 @@
 # Release Notes / 发布说明
 
+## v1.1.2 — 赞赏码放到压缩包根目录 · 首页 README 直接展示
+
+**English**
+- **Tip QR code right in the ZIP root:** the WeChat Pay tip QR code is now saved as a standard PNG image at `donate-wechat.png` in the root folder of the ZIP — double-click it locally to scan, no Markdown viewer or WebP support needed.
+- **Shown directly on the homepage README:** both `README.md` and `README.zh-CN.md` now display the QR code inline in their Support section and point to `donate-wechat.png`. Updated `docs/SPONSOR.md` and both Usage Guides to reference the same PNG.
+- **Includes all v1.1.1 Jianying fixes:** cross-drive draft auto-discovery, guided draft-folder lookup, remembered drag-in folders, `draft_info.json` support, multi-timeline write protection, and "completely quit Jianying" (`完全退出剪映`) prompts.
+
+**中文**
+- **赞赏码直接放在压缩包最外层根目录**：微信赞赏码转为通用 PNG 图片 `donate-wechat.png`，直接放在压缩包最外层（与 `README`、`Start/` 同级），本地解压后双击图片即可扫码，不依赖文档阅读器，也不怕 `.webp` 打不开。
+- **首页 README 末尾直接显示二维码**：`README.zh-CN.md` 与 `README.md` 的「支持这个项目 / Support the project」小节直接展示二维码图片，并明确写出根目录文件名；同步更新 `docs/SPONSOR.md` 和两份《使用说明》末尾的引用与本地查看提示。
+- **包含 v1.1.1 全部剪映修复**：跨盘 / 外置硬盘草稿自动识别、找不到草稿时的路径引导、拖入目录自动记忆、`draft_info.json` 兼容、多时间线互不覆盖保护，以及全部「完全退出剪映」提示文案。
+
+---
+
 ## v1.1.1 — 剪映跨盘草稿识别 · 找不到时路径引导 · 多时间线保护
 
 **English**

@@ -257,4 +257,6 @@ python3 src/jianying_gyro_roughcut.py --index 2 --restore --apply    # 执行还
 
 **微信支付（微信扫码即可，自愿打赏）：**
 
-![微信赞赏码](donate-wechat.webp)
+![微信赞赏码](../donate-wechat.png)
+
+> 本地查看提示：如果双击本文件是用记事本 / 文本编辑打开的，图片代码不会渲染成图。直接打开压缩包根目录的 `donate-wechat.png` 扫码即可。

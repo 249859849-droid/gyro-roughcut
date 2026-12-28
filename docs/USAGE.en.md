@@ -256,4 +256,6 @@ Thank you so much for your support, and I sincerely hope GyroRoughCut makes your
 
 > **Outside mainland China / don't have WeChat Pay?** No worries at all — WeChat Pay tipping mainly works for users with a verified mainland WeChat account. If you can't use it, leaving a ⭐ **Star** on GitHub, or sharing your **camera model + recording mode + gyro hit rate** in [GitHub Issues](https://github.com/249859849-droid/gyro-roughcut/issues) is **just as appreciated** — and helps other filmmakers find and use the tool!
 
-![WeChat Pay QR Code](donate-wechat.webp)
+![WeChat Pay QR Code](../donate-wechat.png)
+
+> Viewing locally: if this `.md` file opens in Notepad / TextEdit, image syntax won't render. Just open `donate-wechat.png` in the root of the ZIP to scan it.
