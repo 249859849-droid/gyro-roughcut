@@ -30,7 +30,7 @@ In all of these cases, the program **strictly keeps the clip at its original len
 ## Can non-Sony cameras with gyroscopes (GoPro / DJI / Insta360) use it?
 
 - **Out of the box today:** the reader is written for **Sony's `rtmd` track**, which was tested and verified on **Sony A7S III**.
-- **The principle generalizes:** gyro rough cutting depends on physical angular velocity and shake, not brand. Cameras that record gyro/IMU telemetry are conceptually compatible with the decision engine. To use non-Sony formats directly without modification you would need to adapt the data-reading layer (for example, feeding packets decoded by [telemetry-parser](https://github.com/AdrianEddy/telemetry-parser) into `roughcut_decision.py`). For standard users today, non-Sony files are safely kept untrimmed as `no_gyro`.
+- **The principle generalizes:** gyro rough cutting depends on physical angular velocity and shake, not brand. Cameras that record gyro/IMU telemetry are conceptually compatible with the decision engine. To use non-Sony formats directly without modification you would need to adapt the data-reading layer (for example, feeding packets decoded by [telemetry-parser](https://github.com/AdrianEddy/telemetry-parser) into `src/roughcut_decision.py`). For standard users today, non-Sony files are safely kept untrimmed as `no_gyro`.
 
 ## Why does Jianying revert my draft after writing?
 
@@ -69,4 +69,19 @@ Recommended pipeline: shoot → **GyroRoughCut** rough cut (~30–50s for 100+ c
 
 ## Can I use the exported timeline in Premiere Pro or Final Cut Pro?
 
-Yes — run with `--xml-only --lang en` to export a standard FCP7 xmeml XML file. You can import it into Adobe Premiere Pro, Final Cut Pro (via XML import workflows), or DaVinci Resolve, including synced audio tracks.
+Yes — run `python3 src/gyro_roughcut.py --xml-only --lang en` from the project root (or choose option `1` → `5` in the double-click menu) to export a standard FCP7 xmeml XML file to your Desktop. You can import it into Adobe Premiere Pro, Final Cut Pro (via XML import workflows), or DaVinci Resolve, including synced audio tracks.
+
+## Troubleshooting `Start/` launchers (Python not found / Mac blocked / permission denied)
+
+- **Windows "Python 3 is NOT installed":** Install Python 3 from [python.org/downloads/windows/](https://www.python.org/downloads/windows/) and **tick `Add python.exe to PATH`** on the first installer screen.
+- **Mac "cannot be opened because the developer cannot be verified":** In Finder, right-click `Start/Mac.command` → **Open** → **Open** once. It will launch normally from then on.
+- **Mac "permission denied":** In Terminal run `chmod +x ` (with a space), drag `Start/Mac.command` into Terminal, and press Enter.
+- **Missing `numpy` / `pycryptodome` prompt:** Type `y` and press Enter when the menu offers to install them — this is a one-time automatic setup.
+
+## How do I restore a Jianying draft backup completely? (One-click undo)
+
+**Easiest way:** double-click the launcher in `Start/` → choose `2` (Jianying Pro) → choose **`3. Restore from backup`**. Pick the draft and backup number — the program restores **all backed-up draft mirror files** to their exact original locations in one shot (saving the pre-restore state into `.gyro_backup/before_restore_*` first).
+
+Jianying stores the draft across multiple mirrors (`draft_content.json`, `draft_content.json.bak`, `template-2.tmp`, and `Timelines/<id>/` mirrors). **Never manually overwrite only `draft_content.json`** — un-restored stale mirrors will overwrite your rollback. Either use the menu's option `3` or run `python3 src/jianying_gyro_roughcut.py --index N --restore --apply --lang en` (with Jianying Pro completely quit).
+
+Also, `.gyro_backup/*.plain.json` is your **decrypted plaintext draft** containing source file paths — never upload `.gyro_backup` to public sites or attach it to Issues.

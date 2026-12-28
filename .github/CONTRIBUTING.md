@@ -15,8 +15,9 @@ Issues, pull requests, and camera compatibility reports are very welcome — Eng
 - If modifying Jianying draft handling, preserve the **backup + all-mirror sync + round-trip verification** logic.
 - Before pushing, sanity check syntax and dry-run behavior:
   ```bash
-  python3 -m py_compile gyro_roughcut.py jianying_gyro_roughcut.py roughcut_decision.py gyro_i18n.py
-  python3 gyro_roughcut.py --lang en --help
+  python3 -m py_compile src/*.py
+  zsh -n Start/Mac.command
+  python3 src/gyro_roughcut.py --lang en --help
   ```
 
 ### Most valuable camera compatibility reports
@@ -40,8 +41,9 @@ Issues, pull requests, and camera compatibility reports are very welcome — Eng
 - 涉及剪映草稿格式时，请先确认不影响已有的备份、全镜像同步与回环自检逻辑。
 - 提交前跑一下语法检查与 `--help`：
   ```bash
-  python3 -m py_compile gyro_roughcut.py jianying_gyro_roughcut.py roughcut_decision.py gyro_i18n.py
-  python3 gyro_roughcut.py --lang en --help
+  python3 -m py_compile src/*.py
+  zsh -n Start/Mac.command
+  python3 src/gyro_roughcut.py --lang en --help
   ```
 
 ### 兼容性反馈最有价值的信息

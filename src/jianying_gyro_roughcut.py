@@ -18,6 +18,7 @@ import argparse
 import csv
 import datetime
 import glob
+import json
 import os
 import shutil
 import subprocess
@@ -111,8 +112,85 @@ def pick_draft(spec, roots=None, index=None):
         raise FileNotFoundError(T(f"找不到草稿：{spec}", f"Draft not found: {spec}"))
     ds = discover_drafts(roots)
     if not ds:
-        raise FileNotFoundError("没找到可解密的剪映草稿；若草稿在自定义位置，设置环境变量 JIANYING_DRAFT_ROOTS 或直接传草稿文件夹路径")
+        raise FileNotFoundError(T(
+        "没找到可解密的剪映草稿；若草稿在自定义位置，设置环境变量 JIANYING_DRAFT_ROOTS 或直接传草稿文件夹路径",
+        "No readable Jianying draft found. If your drafts are in a custom folder, pass the draft folder path directly or set JIANYING_DRAFT_ROOTS. Note: draft decryption is only tested on Jianying Pro 12.1.0 (macOS)."))
     return ds[0][1], ds[0][0]
+
+
+def find_backup_timestamps(backup_dir):
+    """Return sorted (desc) timestamps that have draft_content backups."""
+    stamps = set()
+    for p in glob.glob(os.path.join(backup_dir, "draft_content.json.*.enc.bak")):
+        base = os.path.basename(p)
+        ts = base[len("draft_content.json."):-len(".enc.bak")]
+        if re_full_ts(ts):
+            stamps.add(ts)
+    for p in glob.glob(os.path.join(backup_dir, "manifest_*.json")):
+        ts = os.path.basename(p)[len("manifest_"):-len(".json")]
+        if re_full_ts(ts):
+            stamps.add(ts)
+    return sorted(stamps, reverse=True)
+
+
+def re_full_ts(ts):
+    if len(ts) != 15 or ts[8] != "_":
+        return False
+    return (ts[:8] + ts[9:]).isdigit()
+
+
+def restore_draft(backup_dir, draft_dir, ts):
+    """Restore all mirror files from one backup batch. Returns (written_paths, missing_targets)."""
+    manifest_path = os.path.join(backup_dir, f"manifest_{ts}.json")
+    entries = []
+    if os.path.isfile(manifest_path):
+        with open(manifest_path, "r", encoding="utf-8") as mf:
+            data = json.load(mf)
+        for item in data.get("files", []):
+            entries.append((item["backup"], item["target"]))
+    else:
+        # Fallback for backups created before manifest files existed: match known mirror locations
+        candidates = [
+            ("draft_content.json", "draft_content.json", f"draft_content.json.{ts}.enc.bak"),
+            ("draft_content.json.bak", "draft_content.json.bak", f"draft_content.json.bak.{ts}.bak"),
+            ("template-2.tmp", "template-2.tmp", f"template-2.tmp.{ts}.bak"),
+        ]
+        for tp in glob.glob(os.path.join(draft_dir, "Timelines", "*")):
+            if not os.path.isdir(tp):
+                continue
+            sub = os.path.relpath(tp, draft_dir).replace(os.sep, "/")
+            key = sub.replace("/", "_")
+            candidates.append((f"{sub}/draft_content.json", f"{sub}/draft_content.json", f"{key}_draft_content.json.{ts}.bak"))
+            candidates.append((f"{sub}/template-2.tmp", f"{sub}/template-2.tmp", f"{key}_template-2.tmp.{ts}.bak"))
+        for orig_rel, target_rel, bak_name in candidates:
+            if os.path.isfile(os.path.join(backup_dir, bak_name)):
+                entries.append((bak_name, target_rel))
+
+    restored, missing = [], []
+    safety_ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    safety_dir = os.path.join(backup_dir, f"before_restore_{safety_ts}")
+    for bak_name, target_rel in entries:
+        src = os.path.join(backup_dir, bak_name)
+        dst = os.path.normpath(os.path.join(draft_dir, target_rel))
+        # Ensure target stays inside draft_dir (guard against malicious manifest paths)
+        if os.path.commonpath([os.path.abspath(dst), os.path.abspath(draft_dir)]) != os.path.abspath(draft_dir):
+            continue
+        if not os.path.isfile(src):
+            missing.append(bak_name)
+            continue
+        # Safety copy of current file before overwriting
+        if os.path.isfile(dst):
+            os.makedirs(safety_dir, exist_ok=True)
+            safe_rel = target_rel.replace("/", "_").replace("\\", "_")
+            shutil.copy2(dst, os.path.join(safety_dir, safe_rel))
+            tmp_out = dst + ".gyro_restore_tmp"
+            shutil.copy2(src, tmp_out)
+            os.replace(tmp_out, dst)
+        else:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+        restored.append(target_rel)
+    return restored, missing
 
 
 def jianying_main_running():
@@ -136,6 +214,9 @@ def main():
     ap.add_argument("draft", nargs="?", default=None, help=T("草稿名或草稿目录（默认最近修改的草稿）", "Draft name or draft folder path (defaults to most recently modified draft)"))
     ap.add_argument("--index", type=int, default=None, help=T("按 --list 显示的序号选择草稿（从 1 开始，优先于名称匹配）", "Select draft by index from --list (1-based, takes priority over name matching)"))
     ap.add_argument("--lang", choices=["zh", "en"], default=None, help=T("输出语言：zh=中文，en=英文", "Output language: zh=Chinese, en=English"))
+    ap.add_argument("--restore", nargs="?", const="latest", default=None,
+                    help=T("从备份还原草稿（不带值=最近一次备份；或指定时间戳如 20261228_093000）",
+                           "Restore draft from backup (no value = latest backup, or a timestamp like 20261228_093000)"))
     ap.add_argument("--list", action="store_true", help=T("列出可处理草稿", "List supported drafts"))
     ap.add_argument("--apply", action="store_true", help=T("实际写回草稿（默认仅 dry-run 出报告）", "Write changes back to draft (default is dry-run report only)"))
     ap.add_argument("--dry-run", action="store_true", help=T("只出 CSV 报告，不改动草稿（默认行为，显式传入等价）", "Write CSV report only; do not modify the draft (default)"))
@@ -169,6 +250,46 @@ def main():
         return 0
 
     draft_dir, draft_name = pick_draft(args.draft, roots, index=args.index)
+
+    if args.restore is not None:
+        backup_dir = args.backup or os.path.join(draft_dir, ".gyro_backup")
+        stamps = find_backup_timestamps(backup_dir)
+        if not stamps:
+            raise FileNotFoundError(T(f"草稿「{draft_name}」下没有找到备份（{backup_dir}）",
+                                      f"No backups found for draft '{draft_name}' in {backup_dir}"))
+        ts_use = stamps[0] if args.restore == "latest" else args.restore
+        if ts_use not in stamps:
+            raise FileNotFoundError(T(
+                f"找不到时间戳 {ts_use} 的备份。可用备份时间：{', '.join(stamps)}",
+                f"Backup timestamp {ts_use} not found. Available: {', '.join(stamps)}"))
+        print(T(f"准备从备份还原草稿「{draft_name}」  备份时间：{ts_use}（{stamps.index(ts_use)+1}/{len(stamps)} 个可用备份）",
+                f"Restoring draft '{draft_name}' from backup timestamp {ts_use} ({stamps.index(ts_use)+1} of {len(stamps)} backups)"))
+        if not args.apply:
+            print(T("当前为只读预览（未改动文件）。确认后加 --apply 执行还原（或加 --apply 一起使用）。",
+                    "Read-only preview (nothing changed). Add --apply to perform the restore."))
+            _, _, = 0, 0
+            mpath = os.path.join(backup_dir, f"manifest_{ts_use}.json")
+            if os.path.isfile(mpath):
+                data = json.load(open(mpath, encoding="utf-8"))
+                for it in data.get("files", []):
+                    print("  -", it["target"])
+            else:
+                print(T(f"  备份目录：{backup_dir}", f"  Backup dir: {backup_dir}"))
+            return 0
+        if jianying_main_running() and not args.allow_running:
+            print(T("[中止] 剪映正在运行，还原会被其内存状态覆盖。请先完全退出剪映再运行。",
+                    "[Aborted] Jianying Pro is running and would overwrite the restored draft. Please quit Jianying Pro completely first."))
+            return 4
+        restored, missing = restore_draft(backup_dir, draft_dir, ts_use)
+        print(T(f"已成功还原 {len(restored)} 个草稿文件：{', '.join(restored)}",
+                f"Successfully restored {len(restored)} draft files: {', '.join(restored)}"))
+        if missing:
+            print(T(f"注意：有 {len(missing)} 个备份文件缺失未还原：{', '.join(missing)}",
+                    f"Warning: {len(missing)} backup files were missing: {', '.join(missing)}"))
+        print(T("还原前的当前版本已另存于 .gyro_backup/before_restore_* 文件夹，可放心打开剪映检查。",
+                "The pre-restore state was also saved under .gyro_backup/before_restore_*. You can now open Jianying Pro to check."))
+        return 0
+
     content_path = os.path.join(draft_dir, "draft_content.json")
     print("=" * 76)
     print(T(f"  剪映时间线陀螺仪粗剪（不增稳 / 零渲染）  草稿：{draft_name}",
@@ -327,12 +448,19 @@ def main():
     mirrors += glob.glob(os.path.join(draft_dir, "Timelines", "*", "draft_content.json"))
     mirrors += glob.glob(os.path.join(draft_dir, "Timelines", "*", "template-2.tmp"))
     written = []
+    manifest_files = []
     for m in mirrors:
         if os.path.isfile(m):
-            rel = os.path.relpath(m, draft_dir).replace("/", "_").replace("\\", "_")
-            shutil.copy2(m, os.path.join(backup_dir, rel + f".{ts}.bak"))
+            rel_fs = os.path.relpath(m, draft_dir)
+            rel_key = rel_fs.replace("/", "_").replace("\\", "_")
+            bak_name = rel_key + f".{ts}.bak"
+            shutil.copy2(m, os.path.join(backup_dir, bak_name))
             C.save_json_atomic(m, doc, encrypted=True)
-            written.append(os.path.relpath(m, draft_dir))
+            written.append(rel_fs)
+            manifest_files.append({"backup": bak_name, "target": rel_fs})
+    manifest_path = os.path.join(backup_dir, f"manifest_{ts}.json")
+    with open(manifest_path, "w", encoding="utf-8") as mf:
+        json.dump({"ts": ts, "files": manifest_files}, mf, ensure_ascii=False, indent=2)
     print(T(f"已写回草稿（{len(written)} 处镜像同步）：{', '.join(written)}",
             f"Draft written ({len(written)} mirrors synced): {', '.join(written)}"))
     print(T(f"原文件备份：{bak_enc}", f"Encrypted backup: {bak_enc}"))
@@ -342,5 +470,20 @@ def main():
     return 0
 
 
+def _run():
+    try:
+        return main()
+    except KeyboardInterrupt:
+        print(T("\n已取消，草稿未改动。", "\nCancelled. Draft unchanged."))
+        return 130
+    except Exception as e:
+        print("\n" + "!" * 60)
+        print(T("[出错，未修改草稿] ", "[Error - draft was NOT modified] ") + str(e))
+        print(T("提示：剪映草稿加密格式目前仅在 macOS 剪映专业版 12.1.0 实测通过；其他版本/Windows 可能无法离线解密，可先试 --dry-run 或改用导出报告方式。",
+                "Note: draft decryption is only verified on Jianying Pro 12.1.0 (macOS). Other versions / Windows drafts may not be decryptable. Your original draft was not touched."))
+        print("!" * 60)
+        return 1
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_run())

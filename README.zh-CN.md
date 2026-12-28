@@ -1,85 +1,114 @@
 # GyroRoughCut
 
-**简体中文** | [English README](README.md) · [详细使用说明](docs/USAGE.md) · [FAQ](docs/FAQ.md)
+**简体中文** | [English README](README.md) · [详细使用说明](docs/USAGE.md) · [常见问题 FAQ](docs/FAQ.md)
 
 ![GyroRoughCut banner](docs/banner.svg)
 
-**用相机机内陀螺仪数据自动找入出点，直接写回 DaVinci Resolve / 剪映时间线。只读元数据、零渲染、零重编码、零 AI 依赖。**
+> **把素材拖进时间线 → 双击一个图标 → 按两步回车，入出点自动剪好。**
+> **115 条 4K 素材实测约 30–50 秒跑完。不用 AI、不联网、不解码画面、不渲染、不改原视频文件。**
 
-> 不解码一帧画面，不生成一个临时视频。115 条 4K 素材分析只需约 30–50 秒，原片完全不动。
+**稳定器负责让画面不抖，陀螺仪负责告诉你哪几秒值得留。**
+专为用**索尼相机**拍活动、婚礼、探店、Vlog 的人打造——尤其是上稳定器运镜的素材，起幅和落幅在陀螺仪数据里非常干净，掐头去尾一剪一个准。
 
-**稳定器负责让画面不抖，陀螺仪负责告诉你哪几秒值得留。** 拍活动、婚礼、会议、探店或 Vlog，只要用的是带机内陀螺仪的相机，不管你是上稳定器、手持还是架三脚架，都可以拿它来算入出点、写回剪辑时间线。
-
-### 关于测试机型与“带陀螺仪就能试”的说明
-
-- **实测机型：索尼 A7S III（α7S III）**。115 条 4K59.94 实拍素材从 **2225.80s 压缩到 500.19s（保留 22.5%）**，纯元数据读取耗时 **27–48 秒**，115/115 命中陀螺仪。
-- **原理基于机内陀螺仪姿态数据，不是按画面猜的**：只要相机在录制时带陀螺仪（IMU 角速度）记录，这套“按运镜起止找精华”的思路就同样适用，都欢迎拿来跑一跑试试效果。
-- **目前开箱直接解析的是索尼 MP4 内嵌的 `rtmd` 数据轨**（下面列出了索尼原生支持机型）。GoPro、DJI、Insta360、佳能等品牌的陀螺仪数据存放格式不同，现阶段脚本直接跑会被安全标为 `no_gyro`（保持原长不裁）；但底层判定算法只吃“角速度+抖动”信号，具备编程能力的用户可以替换数据解析层（例如接入 `telemetry-parser`）扩展到其他品牌相机。
-- **安全兜底**：读不到有效运动数据的素材严格保持原长，绝不乱剪，并在 CSV 报告里单独标出原因。
+实测（Sony A7S III，4K 59.94fps，115 条素材）：总时长 **2225.8 秒 → 初剪保留 500.2 秒（22.5%）**，115/115 命中陀螺仪，纯元数据读取仅 **27–48 秒**。它只是一个在本地跑的小程序，不调大模型、不联网。
 
 ---
 
-## 它解决什么问题
+## 支持什么相机？（买定离手前先看这段）
 
-用稳定器拍活动、用相机拍 Vlog，最耗时间的往往不是剪，而是**在几十上百条素材里，一条条找「正式运镜开始」和「收镜」的那几秒**——前面几秒在走位找角度，后面几秒在往回走关机器，中间真正干净能用的常常只有四五秒。
-
-本工具直接读视频文件里内嵌的 **Sony `rtmd` 2000Hz 三轴角速度数据**，用角速度与帧内抖动判定主运镜块，自动往内收边距，再把结果写进剪辑软件的时间线。**全程不看画面、不听声音，只看相机自己的姿态变化。**
-
-### 不同拍法，它会怎么处理？
-
-很多人以为「陀螺仪只对手持有用」或者「上了稳定器就用不着」——恰恰相反。**稳定器运镜的数据最干净，是它的首选场景；三脚架拍它也不会浪费。**
-
-| 你的拍法 | 陀螺仪数据特征 | 程序的判定与结果 | CSV 类别 |
-|---|---|---|---|
-| **稳定器运镜**（活动跟拍、婚礼、探店、Vlog 首推） | 推摇杆/转方向时净角速度平稳上升，画面抖动极小，运镜起止边界非常清晰 | 精准切掉起幅前的走位、调构图、试推，以及落幅后的收镜/回位；自动内收边距（默认入点后移 0.6s、出点提前 0.5s），保留 2.2–6s 最顺的主运镜段 | `motion` 运镜保留 |
-| **手持拍摄** | 有明显净运镜，但夹杂手抖、甩镜和猛调机位 | 自动剔除瞬时猛甩（>28°/s）与高频抖动段，挑出最稳的主运镜块；若整条都偏抖，会保守截取最稳的一小段并在报告里标出提醒你复核 | `motion` / `shaky_review` |
-| **三脚架 / 固定机位** | 净角速度接近 0，但开头结尾有碰机器、走位的震动 | **不会原封不动留整条！** 自动识别为定机位，掐掉前后忙乱部分，截取中段最平稳的 4–6 秒 | `static` 定机位 |
-| **无陀螺仪数据**（如部分机型 4K120 模式、转码丢轨） | 读不到有效角速度 | **安全跳过，严格保持原长**，绝不乱剪（代码已修正为完全不裁切头尾） | `no_gyro` 无陀螺仪 |
-
-### 最适合谁用
-
-- **活动 / 婚礼 / 会议快剪**：稳定器挂在索尼机身上扫全场，回来几百条素材，不想熬夜逐条打入出点。
-- **Vlog / 探店 / 旅拍**：边走边拍、反复推拉升降镜头，一条素材里废段比正片长得多。
-- **已经在用或准备用 Gyroflow 增稳的人**：先靠陀螺仪把废段切掉，只对保留的精华片段做增稳，省掉大量无意义渲染。
-
-具体实现方式：
-
-| 环节 | 做法 |
-|---|---|
-| 数据来源 | MP4 内嵌 `rtmd` 轨（只读 `os.pread`，不解码像素） |
-| 判定逻辑 | 净角速度平滑（默认 0.45s 窗口）+ 瞬时角速度过滤甩镜 + 帧内抖动离散度 + 桥接合并，取每条素材的主运镜块 |
-| 输出 | 直接修改时间线片段的入出点并紧凑排列；同步导出逐条 CSV 判定依据 |
-| 渲染 | **无**。不转码、不生成代理、不增稳 |
-
-实测（115 条 Sony A7S3 素材，59.94fps）：**2225.80s → 500.19s（22.5%）**，115/115 命中陀螺仪，纯元数据读取 27–48 秒。
-
-如果你想要的是**真·IMU 增稳**（而不是粗剪），请用 [Gyroflow](https://gyroflow.xyz/)；本工具只负责找入出点，两者不冲突，可先用本工具粗剪再对保留片段做增稳。
+- **开箱直接能用：索尼带机内陀螺仪的机型**（程序读取索尼 MP4 里的 `rtmd` 角速度轨，实测机型为 **Sony A7S III**；兼容型号见下文列表）。
+- **非索尼相机（GoPro / 大疆 / 影石 / 佳能 / 苹果手机）当前不能直接识别**：虽然这些相机也有陀螺仪，但数据存放格式不同。拿它们的素材直接跑，程序会把片段判为「无陀螺仪（`no_gyro`）」并**保持原长不裁**——不会剪坏片子，但也不会帮你剪短。
+- **三脚架拍也能用**：画面不动的定机位会自动截取**中间最平稳的 4–6 秒**，把开拍前碰三脚架、调水平仪和拍完伸手关机的头尾掐掉。
+- **转码过 / 微信压缩过的视频**：陀螺仪轨通常会丢，这类素材也会**保持原长不裁**。请直接用相机卡里的原始 MP4。
 
 ---
 
-## 特性
+## 三步上手（全程双击，不用敲代码）
 
-- **零渲染**：不解码视频、不重编码、不占磁盘；原素材只读。
-- **不依赖 AI / MCP / 插件**：纯 Python + NumPy，离线运行，可复现。
-- **中英双语界面与报告**：加 `--lang en` 或设置 `GYRO_LANG=en`（或英文系统 locale 自动识别）即可切换全英文命令行输出、CSV 表头和判定理由；中文用户默认中文不变。老外看 README 英文首页和英文启动器即可零障碍上手。
-- **以时间线为准**：剪映版读取时间线上已绑定素材的绝对路径，素材分散在任意文件夹、顺序任意都能跑。
-- **安全回退与防二次裁切**：无陀螺仪数据、文件缺失、或该模式未记录运动数据的片段严格保持原长；若检测到时间线已被初剪过，写入模式默认拦截（退出码 3）防止越剪越短。
-- **可解释**：CSV 里逐条给出入点、出点、判定类别和数值依据（净转速、抖动值、运镜块区间）。
-- **参数可调**：入点内收、出点提前、单段最长/最短、触发阈值全部命令行可调。
-- **自动备份**：写回前备份原草稿（含明文副本与时间线全部镜像），一键还原。
+普通用户在这个仓库里**只需要打开一个文件夹**：[`Start/`](Start)。里面干干净净只有两个文件：
+
+| 你的电脑 | 双击这个文件 | 界面语言 |
+|---|---|---|
+| **Mac（macOS）** | **`Start/Mac.command`** | 自动按系统语言出中文或英文菜单，菜单里按 `L` 可一键切换 |
+| **Windows** | **`Start/Windows.bat`** | 同上（纯英文系统默认出英文菜单） |
+
+`src/` 文件夹里装的只是程序内部零件，**平时不用打开**。
+
+### 第 1 步：下载 ZIP 解压（不需要装 git）
+
+1. 点本页右上角绿色 **`Code`** 按钮 → **`Download ZIP`**（或者去右侧 [Releases](https://github.com/249859849-droid/gyro-roughcut/releases) 下载最新版本压缩包）。
+2. 解压成一个普通文件夹（比如桌面上的 `gyro-roughcut`）。
+
+（会用 git 的话也可以 `git clone https://github.com/249859849-droid/gyro-roughcut.git`。）
+
+### 第 2 步：电脑里要有 Python 3（只需检查/安装这一次）
+
+- **Windows**：打开 [python.org/downloads/windows/](https://www.python.org/downloads/windows/)，下载 **Windows installer (64-bit)** 运行。**安装第一屏最下方一定勾选 `[x] Add python.exe to PATH`**，再点 `Install Now`。
+  （没勾这一项，双击 `.bat` 会提示找不到 Python；程序窗口里也会给出这个安装网页的引导。）
+- **Mac**：macOS 通常自带 Python 3，直接双击第 3 步试试。若窗口提示「未找到 Python 3」，去 [python.org/downloads/macos/](https://www.python.org/downloads/macos/) 下载安装包，一路点「继续 / 安装」即可。
+
+**Python 小组件（依赖包）不用提前手动装**：第一次正式处理时如果电脑里缺 `numpy`（或剪映需要的 `pycryptodome`），菜单窗口会问你「现在自动联网安装？」，输入 `y` 回车就自动装好了，以后再用不用重装。
+
+### 第 3 步：双击运行，按两步回车
+
+#### 🎬 用达芬奇 DaVinci Resolve
+
+1. **把素材拉到时间线上**，在达芬奇里点开这条时间线（不要停在项目管理页面）。
+2. 第一次使用先开官方脚本权限（只设这一次，不用装任何插件）：
+   菜单 `DaVinci Resolve` → `偏好设置 (Preferences)` → `系统 / 常规 (System / General)` → **「外部脚本使用 (External scripting using)」选为「本地 (Local)」** → **完全退出并重启一次达芬奇**。
+3. 双击 **`Start/Mac.command`**（Windows 双击 **`Start/Windows.bat`**）：
+   - 选 **`1`（达芬奇）** 回车；
+   - 再选剪法，**直接按回车默认选 `1`：自动备份当前时间线，再初剪当前时间线（最推荐）**。
+4. 等几十秒提示完成，切回达芬奇直接播放检查：
+   - 左上角媒体池里会多出一条 `xxx_原始备份_HHMMSS(未剪)`（或英文 `xxx_original_backup_HHMMSS(untrimmed)`）时间线，原片完全没动，后悔随时切回去。
+   - 初剪后的片段位置保持不变，想把空隙拼紧：全选后右键 `Delete Gaps`；或者直接选菜单里的 **`2. 新建一条紧凑初剪时间线`**（自动紧排好，原时间线完全不动）。
+   - 菜单里还有 `3`（保留 BGM 对齐的副本裁短）、`4`（只出 CSV 报告不改时间线）、`5`（导出 XML，可导入达芬奇 / Premiere / Final Cut）。
+
+> **Mac 第一次双击提示「无法打开 / 来自身份不明的开发者」怎么办？**
+> 打开**访达（Finder）**，找到 `Start/Mac.command` → **右键（或按住 Control 点击）→ 选「打开」→ 弹窗里再点「打开」**。放行这一次，以后双击就正常了。
+> 若提示「没有权限执行」，打开「终端」输入 `chmod +x `（注意后面有个空格），把 `Mac.command` 拖进终端窗口，按回车后再双击即可。
+
+#### 🎞️ 用剪映专业版 Jianying Pro（中国大陆桌面版）
+
+1. **先在剪映里把草稿建好、把素材拉到主视频轨**（素材放在哪个文件夹、哪块盘都无所谓，程序按时间线上绑定的素材路径读）。
+2. 双击 **`Start/Mac.command`**（Windows 双击 **`Start/Windows.bat`**）：
+   - 选 **`2`（剪映专业版）** 回车；
+   - **第一次用先选 `1. 先试运行`**：只生成 CSV 报告，不改草稿，也不需要关剪映。确认报告里能读到你的陀螺仪数据后，再选 **`2. 正式粗剪`**；
+   - 窗口会按最近修改时间列出草稿：**直接回车剪最近那个，输入序号（如 `2`）回车剪指定那个，或者把草稿文件夹拖进窗口回车**；
+   - 正式写回前会请你确认（输入 `y`）。剪映如果开着，会问你是否帮你退出剪映；写完后 Mac 版会自动帮你重新打开剪映。
+   - 万一写回后效果不满意：再双击运行选 `2` → `3. 还原草稿`，就能一键把草稿撤回写回前的样子（见下文「剪映草稿写坏了怎么还原」）。
+
+> **剪映兼容性重要提醒**：剪映草稿加密格式只在 **macOS 剪映专业版 12.1.0** 实测通过（海外版 **CapCut 国际版格式不保证兼容**）。**Windows 版剪映和其他版本均未实测验证**——所以第一次请务必先选「1. 先试运行」。解不开时程序会直接提示失败并退出，**不会改动你的原草稿**。如果你的版本能成功跑通，欢迎到 [Issues](https://github.com/249859849-droid/gyro-roughcut/issues) 报个版本号造福大家！
 
 ---
 
-## 支持的相机
+## 不同拍法，它会怎么处理？
 
-目前直接解析的是 **Sony MP4 `rtmd` 轨中的角速度包**，原生适用于索尼带机内陀螺仪记录的机型（与 [Gyroflow Sony 支持列表](https://docs.gyroflow.xyz/app/getting-started/supported-cameras/sony) 一致）：
+| 拍法 / 情况 | 判定类别 | 处理结果 |
+|---|---|---|
+| **稳定器运镜**（首选场景） | `motion` 运镜保留 | 掐掉起手走位、调构图和落幅收镜（默认头收 0.6s、尾收 0.5s），**一条素材只留最顺的一个主段**（目标 2–6 秒） |
+| **三脚架 / 定机位** | `static` 定机位 | 自动取**中段最平稳的 4–6 秒**，去掉碰机器的前后片段 |
+| **手持拍摄偏抖、甩镜多** | `shaky_review` 需人工复核 | 保守留最稳的一小段（约 1.5–2.8 秒），在 CSV 报告里标注提醒你人工看一眼 |
+| **无陀螺仪 / 非索尼 / 转码丢轨 / 部分机型 4K120 无样本** | `no_gyro` 无陀螺仪 | **严格保持原长不裁**，绝不乱剪 |
+| **文件找不到 / 素材本身不足 2 秒** | `missing_file` / `too_short` | 保持原样不动 |
 
-- **作者实测**：Sony α7S III（A7S3）
-- **原生 `rtmd` 支持机型**：α1、α7 IV、α7C / α7C II / α7CR、α7S III、α7R V、α9 III；FX3、FX6、FX9、FX30；ZV-E1、ZV-E10 / ZV-E10 II、ZV-1 / ZV-1 II / ZV-1F、a6700；RX0 II、RX100 VII、HXR-NX800
+- **一镜一主段**：程序不会把一条 30 秒素材拆成三四条碎段，而是挑出最顺的那一段，时间线干干净净。
+- **以时间线为准**：只处理你时间线上已经摆好的素材，不会乱扫你硬盘上其他文件夹。
 
-**重要限制**：
-- 不是"A7S3 专用"，其他索尼 `rtmd` 机型都能试；但**非索尼品牌（GoPro / DJI / Insta360 / Canon）的陀螺仪容器格式不同**，当前解析器开箱不认（安全保持原长）。想扩展全品牌，可把 `rtmd_gyro.py` 换成 [telemetry-parser](https://github.com/AdrianEddy/telemetry-parser) 作为数据层，后续算法与输出层无需改动。
-- 部分索尼机型在 **4K/120fps** 等模式下会写入 `rtmd` 轨但不写运动数据。此类文件会被安全识别为"无陀螺仪（`no_gyro`）"并**严格保持原长，不会误裁**。
+### 索尼 `rtmd` 兼容机型列表
+
+与 [Gyroflow Sony 支持列表](https://docs.gyroflow.xyz/app/getting-started/supported-cameras/sony) 记录范围一致：
+
+- **作者真机实测**：Sony α7S III（A7S3）
+- **原生写入 `rtmd` 的索尼机型**：α1、α7 IV、α7C / α7C II / α7CR、α7S III、α7R V、α9 III；FX3、FX6、FX9、FX30；ZV-E1、ZV-E10 / ZV-E10 II、ZV-1 / ZV-1 II / ZV-1F、a6700；RX0 II、RX100 VII、HXR-NX800
+
+（除 A7S III 外其他机型未在作者手上逐台实测，理论上 `rtmd` 轨一致即可用，欢迎反馈机型与命中率。部分机型在 4K120 模式下只写 `rtmd` 空壳、无运动样本，会被安全跳过。）
+
+### 和 Gyroflow 增稳是什么关系？
+
+**不冲突，先粗剪再增稳最省钱省时间。**
+- 稳定器 / [Gyroflow](https://gyroflow.xyz/) 解决「画面晃不晃」；GyroRoughCut 解决「哪几秒值得留」。本工具不做增稳。
+- 推荐流程：粗剪（40 秒砍掉七八成废片）→ 只对留下的精华片段跑 Gyroflow 增稳 → 增稳要处理的素材量直接少一大半。
 
 ---
 
@@ -87,145 +116,133 @@
 
 | 组件 | 要求 | 说明 |
 |---|---|---|
-| Python | ≥ 3.9 | macOS / Windows / Linux |
-| Python 包 | `numpy>=1.20` | `sliding_window_view` 所需 |
-| 剪映直写版额外依赖 | `pycryptodome` | 仅 `jianying_gyro_roughcut.py` 需要 |
-| DaVinci Resolve | **18–21**（开发实测 21.2.2） | 需开启「偏好设置 → 常规 → 外部脚本使用：本地」；使用官方 `DaVinciResolveScript` 接口，**不需要装任何插件** |
-| 剪映专业版 | **12.1.0（macOS，实测）** | 指中国大陆桌面版「剪映专业版」（非海外版 CapCut 国际版桌面端，海外版草稿格式不保证兼容）；其他版本加密格式可能不同，请先 `--dry-run` 验证 |
-
-剪映草稿加密格式属于非公开实现，**不承诺跨版本兼容**；若你的版本解不开，请提 Issue 并附上版本号，或改用达芬奇官方接口 / FCP7 XML 通道导入预先算好的入出点。
+| Python | ≥ 3.9 | Mac / Windows 均可 |
+| Python 包 | `numpy`、`pycryptodome`（仅剪映需要） | 首次运行时窗口会询问并自动安装 |
+| DaVinci Resolve | 18–21（实测 21.2.2） | 官方 `DaVinciResolveScript` 接口，无需插件；需开「外部脚本使用：本地」 |
+| 剪映专业版 | **macOS 12.1.0（实测）** | 中国大陆桌面版；Windows 及其他版本未实测，请先试运行 |
 
 ---
 
-## 安装
+## 进阶：命令行参数与调参（不想看可跳过）
+
+日常双击 `Start` 就够了。需要写批处理脚本或微调参数时，可以直接调 `src/` 下的入口（命令行加 `--lang en` 输出英文提示和英文 CSV；不加时按系统语言自动判断）：
+
+<details>
+<summary><b>点击展开命令行参数与实战调参表</b></summary>
+
+### 达芬奇（`src/gyro_roughcut.py`）
 
 ```bash
-git clone https://github.com/249859849-droid/gyro-roughcut.git
-cd gyro-roughcut
-python3 -m pip install -r requirements.txt
+# 只出 CSV 报告，不改达芬奇
+python3 src/gyro_roughcut.py --dry-run
+
+# 自动备份后初剪当前时间线（默认）
+python3 src/gyro_roughcut.py --mode trim_backup
+
+# 新建紧凑排列的初剪时间线（原时间线不动）
+python3 src/gyro_roughcut.py --mode new_compact
+
+# 复制当前时间线并在副本上裁短（保留 BGM 对齐与原间距）
+python3 src/gyro_roughcut.py --mode inplace_copy
+
+# 只导出 FCP7 XML（可导入达芬奇 / Premiere Pro / Final Cut Pro）
+python3 src/gyro_roughcut.py --xml-only
+
+# 不连达芬奇，直接扫素材文件夹出报告 / XML（加 --lang en 用英文界面与报告名）
+python3 src/gyro_roughcut.py --folder /素材文件夹路径 --dry-run --lang en
+python3 src/gyro_roughcut.py --folder /素材文件夹路径 --xml-only --lang en
 ```
 
-- macOS 中文用户可直接双击 `launchers/macOS/` 里的 `.command`；Windows 中文用户双击 `launchers/Windows/` 里的 `.bat`。
-- 想给朋友或海外同事用：仓库新增了**纯英文双击启动器** `launchers/en/macOS/`（`.command`）和 `launchers/en/Windows/`（`.bat`），文件名和提示全英文 ASCII，不会乱码。
+**防二次裁切保护**：如果检测到时间线大部分片段已经离开素材原始首尾（说明剪过了），写入模式默认拦截并退出（退出码 `3`），防止越剪越短。重剪请切回未剪的原始备份时间线。
 
-首次运行启动器会检查依赖并询问是否自动安装（输入 `y` 回车即可）。
+如自动探测不到达芬奇接口，可手动设置环境变量：
 
----
+| 系统 | `RESOLVE_SCRIPT_API` | `RESOLVE_SCRIPT_LIB` |
+|---|---|---|
+| macOS | `/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting` | `/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Libraries/Fusion/fusionscript.so` |
+| Windows | `C:\Program Files\Blackmagic Design\DaVinci Resolve\Support\Developer\Scripting` | `C:\Program Files\Blackmagic Design\DaVinci Resolve\fusionscript.dll` |
+| Linux | `/opt/resolve/Developer/Scripting` | `/opt/resolve/libs/fusionscript.so` |
 
-## 语言切换（中文 / English）
-
-两个 Python 入口都支持 `--lang` 参数：
-
-- `--lang zh`：中文界面、中文 CSV 表头和文件名（默认，老用户习惯完全不变）。
-- `--lang en`：英文 `--help`、英文进度与报错提示、英文 CSV 文件名与表头、英文判定理由。
-- 不传 `--lang` 时，会依次读取环境变量 `GYRO_LANG`、系统 `LC_ALL` / `LC_MESSAGES` / `LANG`；英文系统会自动输出英文。
+### 剪映（`src/jianying_gyro_roughcut.py`）
 
 ```bash
-python3 gyro_roughcut.py --lang en --help
-export GYRO_LANG=en   # 想固定英文输出时设置一次即可
+python3 src/jianying_gyro_roughcut.py --list                          # 列出可读取的草稿（最多 30 条）
+python3 src/jianying_gyro_roughcut.py --index 2 --dry-run             # 按序号试运行（只出报告）
+python3 src/jianying_gyro_roughcut.py "草稿名" --apply                # 按名称写回（需先退出剪映）
+python3 src/jianying_gyro_roughcut.py /路径/草稿文件夹 --apply --lang en
 ```
 
----
+草稿在自定义位置/外接盘时，直接传路径或设置 `JIANYING_DRAFT_ROOTS`（多目录用 `:` / `;` 分隔）。
 
-## 快速开始
-
-### 路线 A：DaVinci Resolve（官方接口，最稳）
-
-1. 把带陀螺仪的素材拖到 DaVinci 时间线，打开该项目。
-2. 开启 Resolve 的本地外部脚本权限（偏好设置 → 常规 → 外部脚本使用：本地，首次修改建议重启达芬奇），保持 Resolve 运行。
-3. 双击对应启动器，或命令行运行：
-
-```bash
-# 只出 CSV 报告，完全不动时间线（建议先跑这个）
-python3 gyro_roughcut.py --dry-run
-
-# 自动备份当前时间线后，直接裁当前时间线（推荐）
-python3 gyro_roughcut.py --mode trim_backup
-
-# 新建一条紧凑排列的初剪时间线，完全不动原时间线
-python3 gyro_roughcut.py --mode new_compact --yes
-
-# 复制当前时间线并在副本上裁短，保留原间距和 BGM 对齐
-python3 gyro_roughcut.py --mode inplace_copy --yes
-
-# 只导出 FCP7 xmeml，可导入 Resolve / Premiere Pro / FCP
-python3 gyro_roughcut.py --xml-only
-
-# 不连达芬奇，直接扫素材文件夹出报告
-python3 gyro_roughcut.py --folder /path/to/footage --dry-run
-```
-
-如果脚本连不上 Resolve，可显式指定官方接口路径（Windows / Linux 路径对照见英文 README）：
-
-```bash
-export RESOLVE_SCRIPT_API="/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting"
-export RESOLVE_SCRIPT_LIB="/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Libraries/Fusion/fusionscript.so"
-```
-
-Windows：`RESOLVE_SCRIPT_LIB="C:\Program Files\Blackmagic Design\DaVinci Resolve\fusionscript.dll"`；Linux：`/opt/resolve/libs/fusionscript.so`。
-
-### 路线 B：剪映专业版（以时间线绑定素材为准）
-
-1. 素材可以分散在文件夹 A、B、不同盘，按自己的习惯拖到剪映主时间线并保存草稿。
-2. **完全退出剪映**（避免内存中的旧状态写回覆盖结果）。
-3. 运行（macOS 可直接双击 `launchers/macOS/06_剪映_按时间线粗剪(不增稳).command`，会自动询问并退出/重开剪映）：
-
-```bash
-# 列出可处理草稿
-python3 jianying_gyro_roughcut.py --list
-
-# 先 dry-run，只出 CSV 报告（可按草稿名、--index 序号或直接传路径）
-python3 jianying_gyro_roughcut.py "草稿名" --dry-run
-python3 jianying_gyro_roughcut.py --index 2 --dry-run
-
-# 写回草稿（自动备份全部镜像）
-python3 jianying_gyro_roughcut.py "草稿名" --apply
-```
-
-草稿不在默认目录时，指定路径或设置环境变量：
-
-```bash
-python3 jianying_gyro_roughcut.py /path/to/草稿文件夹 --apply
-export JIANYING_DRAFT_ROOTS="/Volumes/MyDrive/Drafts:/另一个/草稿目录"
-```
-
-写回后打开剪映即是粗剪好的时间线。还原：退出剪映后，把草稿目录 `.gyro_backup/` 里的 `draft_content.json.<时间戳>.enc.bak` 覆盖回 `draft_content.json`（以及 `Timelines/` 下的同名镜像）即可。
-
----
-
-## 参数调节
-
-两个入口共用同一套判定参数，按需调整：
+### 参数表与实战配方
 
 | 参数 | 默认 | 含义 |
 |---|---|---|
-| `--lead-in` | `0.6` | 开始运镜后再往里收的秒数（避开起手抖动） |
-| `--tail-out` | `0.5` | 运镜结束前提前收的秒数 |
-| `--max-len` | `6.0` | 单段最长保留秒数 |
-| `--min-len` | `2.0` | 低于此长度的候选不单独保留（源片段本身极短除外） |
-| `--thr-in` | `2.2` | 进入运镜的净角速度阈值（deg/s） |
-| `--thr-out` | `1.5` | 退出运镜的净角速度阈值（deg/s） |
+| `--lead-in` | `0.6` | 开始运镜后入点往里收的秒数 |
+| `--tail-out` | `0.5` | 运镜结束前出点提前的秒数 |
+| `--max-len` | `6.0` | 运镜单段最长保留秒数（不影响三脚架定机位的 4–6s） |
+| `--min-len` | `2.0` | 候选运镜段最短保留秒数 |
+| `--thr-in` | `2.2` | 进入运镜的净角速度阈值（°/s） |
+| `--thr-out` | `1.5` | 退出运镜的净角速度阈值（°/s） |
+| `--workers` | `2` | 并行读取陀螺仪线程数 |
+| `--track` | `1` | 达芬奇处理的视频轨道号（`1` = V1） |
 
-手抖多/运镜慢的素材可适当降低 `--thr-in`；想更紧凑可增大 `--lead-in`。
+先试效果请加 `--dry-run`，满意后去掉 `--dry-run` 再正式写入：
 
-### 按拍摄场景调参（实战配方）
-
-命令行里把下面的参数加在 `--dry-run` 后面即可先试效果，满意后再去掉 `--dry-run` 正式写回。
-
-| 场景 | 典型问题 | 建议参数（达芬奇版示例） | 原理 |
+| 场景 | 典型问题 | 建议参数 | 说明 |
 |---|---|---|---|
-| **稳定器慢推 / 慢摇**（情绪镜头、空镜） | 云台推得很柔，净转速偏低，默认 2.2°/s 容易漏判或切得太短 | `--thr-in 1.5 --thr-out 1.0 --lead-in 0.4 --tail-out 0.4` | 调低进入/退出转速门槛，让慢速平稳运镜被识别为完整运镜块 |
-| **活动跟拍 / 快速转场**（婚礼走位、展会扫场） | 一条里推好几个镜头，只想留最顺的一两段 | `--max-len 4.5 --lead-in 0.7 --tail-out 0.5` | 缩短单段上限、加大入点内收，直接去掉起步加减速，只留最稳的核心段 |
-| **手持运镜偏多、甩镜明显** | 起幅落幅手不稳 | `--lead-in 0.9 --tail-out 0.7` | 两头多掐一点，优先保住画面最稳的中段 |
-| **三脚架 + 少量运镜混拍**（固定讲话 + 穿插空镜） | 想缩短固定讲话片段 | 定机位无需调参，默认自动取中段 4–6s | 定机位由内置的 `static_min_len`（默认 4s）/`static_max_len`（默认 6s）控制；想改成其他秒数可直接在 `roughcut_decision.py` 的 `DEFAULTS` 里改这两个值 |
+| **稳定器慢推 / 慢摇** | 云台推得柔，默认阈值易漏判 | `--thr-in 1.5 --thr-out 1.0 --lead-in 0.4 --tail-out 0.4` | 调低门槛，让慢推被识别为完整运镜块 |
+| **活动跟拍 / 快速转场** | 起步加减速多，只想留最顺的一段 | `--max-len 4.5 --lead-in 0.7 --tail-out 0.5` | 每条素材本就只出一个主段，此参数让这段更紧 |
+| **手持甩镜明显** | 起幅落幅手不稳 | `--lead-in 0.9 --tail-out 0.7` | 两头多掐一点，保住最稳中段 |
+| **三脚架定机位嫌太长** | 默认 4–6s 想缩短 | 修改 `src/roughcut_decision.py` 中 `DEFAULTS` 的 `static_min_len` / `static_max_len` | 定机位长度由这两个内置值决定，不受 `--max-len` 控制 |
 
-> 小提醒：程序**一条素材只取一个主运镜块**（一镜一主段），不会把一条长素材拆成好几段。这样写回时间线最干净、不会把时间线搞碎。
+</details>
+
+CSV 报告默认保存在**桌面**（UTF-8 带 BOM，用 Excel 双击直接打开不乱码）。脱敏样例见 [`examples/sample_report.csv`](examples/sample_report.csv)。
 
 ---
 
-## 输出示例
+## 剪映草稿写坏了怎么还原？（一键撤回）
 
-见 [`examples/sample_report.csv`](examples/sample_report.csv)。中文模式下 CSV 表头保持中文不变；加 `--lang en` 时输出英文文件名（`gyro_roughcut_report_时间戳.csv`）、英文列名和英文判定理由，Excel 可直接打开（UTF-8 带 BOM 不乱码）。
+程序每次正式写回剪映前，都会把草稿的全部镜像文件自动备份到草稿目录下的 `.gyro_backup` 文件夹，并记录一份备份清单。
+
+### 最简单：在菜单里一键还原（推荐，不用自己改文件名）
+
+1. 双击 `Start/Mac.command`（Windows 双击 `Start/Windows.bat`）→ 选 **`2`（剪映专业版）**。
+2. 在剪映菜单里选 **`3. 还原草稿：从之前的自动备份恢复`**。
+3. 像平时一样选择要还原的那个草稿，然后程序会列出它的历史备份（如新到旧排列的时间），**选一个序号回车**。
+4. 如果剪映开着，菜单会帮你退出剪映；确认（输入 `y`）后，程序会**一次性把全部镜像文件按原名精确还原**（覆盖前还会把当前状态另存一份到 `.gyro_backup/before_restore_*` 以防万一），并在完成后重新打开剪映。
+
+手动命令行方式（进阶）：
+
+```bash
+# 预览草稿可还原的备份列表（只读，不改文件）
+python3 src/jianying_gyro_roughcut.py --index 2 --restore
+
+# 还原最近一次备份（写回前请退出剪映；--apply 才会真正执行）
+python3 src/jianying_gyro_roughcut.py --index 2 --restore --apply
+
+# 还原指定时间戳的备份
+python3 src/jianying_gyro_roughcut.py "草稿名" --restore 20261228_093000 --apply
+```
+
+<details>
+<summary><b>手动手动文件覆盖还原（备用，不推荐）——点击展开</b></summary>
+
+如果哪天不用菜单、只想手动拷文件：剪映有 **5 类草稿镜像文件**（根目录 `draft_content.json`、`draft_content.json.bak`、`template-2.tmp`，以及 `Timelines/<id>/draft_content.json` 和 `Timelines/<id>/template-2.tmp`）。`.gyro_backup` 里每个文件都按「相对路径里的 `/` 换成 `_` + 时间戳后缀」分别备份：
+
+| `.gyro_backup` 里的备份文件名 | 覆盖回草稿文件夹里的位置 |
+|---|---|
+| `draft_content.json.<时间戳>.enc.bak` | `draft_content.json` |
+| `draft_content.json.bak.<时间戳>.bak` | `draft_content.json.bak` |
+| `template-2.tmp.<时间戳>.bak` | `template-2.tmp` |
+| `Timelines_<id>_draft_content.json.<时间戳>.bak` | `Timelines/<id>/draft_content.json` |
+| `Timelines_<id>_template-2.tmp.<时间戳>.bak` | `Timelines/<id>/template-2.tmp` |
+
+**手动还原前必须完全退出剪映**，且要把本次时间戳的所有镜像备份**一起还原**（只还原 `draft_content.json` 一个文件，会被剩下没还原的旧镜像把内容反覆盖回去！）。用上面菜单的一键还原就不会有这个问题。
+</details>
+
+> **隐私提醒**：`.gyro_backup` 里还有一份 `.plain.json` 明文草稿副本，包含你的素材路径和工程信息。**提 Issue 或发给别人看时，请勿上传整个 `.gyro_backup` 文件夹。**
 
 ---
 
@@ -233,59 +250,50 @@ export JIANYING_DRAFT_ROOTS="/Volumes/MyDrive/Drafts:/另一个/草稿目录"
 
 ```
 .
-├── gyro_roughcut.py            # 主程序（DaVinci 直连 / 文件夹扫描 / FCP7 XML）
-├── rtmd_gyro.py                # Sony rtmd 陀螺仪只读解析
-├── roughcut_decision.py        # 一镜一主段决策器
-├── gyro_i18n.py                # 中英文双语切换辅助模块（--lang / GYRO_LANG）
-├── jianying_gyro_roughcut.py   # 剪映时间线粗剪（支持 --index 选草稿、跨平台路径、自动备份）
-├── jianying_draft_crypto.py    # 剪映草稿离线加解密 + 回环自检
-├── launchers/en/               # 纯英文双击启动器（macOS .command / Windows .bat）
-├── launchers/macOS/            # 中文 macOS 双击启动器
-├── launchers/Windows/          # 中文 Windows 双击启动器
-├── docs/                       # 中英文详细使用说明、FAQ、支持说明
-├── README.md                   # 英文首页 README（方便外国用户）
-├── README.zh-CN.md             # 本文件（中文 README）
-└── examples/                   # 脱敏示例报告
+├── Start/                         # 👈 用户只需打开这个文件夹：双击即用
+│   ├── Mac.command                # macOS 双击入口（进入中英文菜单）
+│   └── Windows.bat                # Windows 双击入口（进入中英文菜单）
+├── src/                           # 程序内部代码（普通用户不用打开）
+│   ├── menu.py                    # 统一交互菜单（中英文）
+│   ├── gyro_roughcut.py           # 达芬奇直连 / 文件夹扫描 / FCP7 XML
+│   ├── jianying_gyro_roughcut.py  # 剪映草稿粗剪
+│   ├── rtmd_gyro.py               # 索尼 rtmd 陀螺仪只读解析
+│   ├── roughcut_decision.py       # 出入点判定算法
+│   ├── gyro_i18n.py               # 中英文翻译辅助
+│   └── jianying_draft_crypto.py   # 剪映草稿本地加解密
+├── docs/                          # 详细说明 / FAQ / 支持说明（中英双语）
+├── examples/                      # 脱敏示例报告
+├── README.md                      # English README
+└── README.zh-CN.md                # 中文说明（本文件）
 ```
+
+**开发者想扩展到非索尼相机？** 只需把其他品牌的陀螺仪数据解析出来（例如用 [telemetry-parser](https://github.com/AdrianEddy/telemetry-parser) 解 GoPro GPMF / DJI `djmd`），把角速度数组喂给 `src/roughcut_decision.py`，后面的判定与输出层都不用改。欢迎 PR，详见 [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md)。
 
 ---
 
-## FAQ（精简版，完整见 [docs/FAQ.md](docs/FAQ.md)）
+## 常见问题速查（[完整 FAQ →](docs/FAQ.md)）
 
-**Q：需要装 DaVinci / 剪映插件吗？需要联网或调用 AI 吗？**
-都不需要。DaVinci 版调用软件自带的官方 Python Scripting API；剪映版直接读写本地草稿文件。全程离线、确定性算法，无网络请求、无 AI 服务。
-
-**Q：会改原素材吗？**
-不会。素材全程以只读方式打开，只用 `os.pread` 读 MP4 索引和元数据包，不写入、不转码、不生成临时视频。
-
-**Q：我都用稳定器拍了，画面已经很稳，还需要这个吗？**
-正相反，**稳定器素材是它最擅长的场景**。稳定器把细碎的抖动滤掉了，陀螺仪曲线里只剩下干净的「开始转—平稳运镜—停下」，程序反而更容易找准起幅和落幅。稳定器只负责防抖，不会帮你判断「这条素材前 8 秒都在走位、真正能用只有中间 5 秒」。如果还要做画面增稳，粗剪完再跑 Gyroflow，能少渲染一多半废片。
-
-**Q：三脚架拍的是不是陀螺仪不变，就用不了？**
-能用，只是判定方式不同。三脚架上角速度接近 0，程序会判为「定机位（`static`）」，自动截取**中间最平稳的 4–6 秒**，把开拍前碰三脚架、调水平仪和拍完伸手关机的那几秒掐掉。只有完全读不到陀螺仪运动数据的素材才会保持原长不动。
-
-**Q：剪映写回后打不开 / 被还原了怎么办？**
-先确认写回时剪映已完全退出，且所有草稿镜像都已同步（脚本会自动同步 12.1.0 的全部镜像文件）。出现任何异常，用 `.gyro_backup/` 内的备份回滚，并到 Issues 反馈你的剪映版本与系统。
-
-**Q：和 auto-editor / LosslessCut 有什么区别？**
-它们基于音频响度或画面变化切点；本工具基于相机物理姿态（角速度），所以切的是"运镜开始/结束"，不依赖现场声音和光线。
+- **Q：要装达芬奇插件、联网或买 AI 会员吗？**
+  都不用。纯本地 Python 程序，用达芬奇官方自带接口或读写剪映本地草稿，离线可复现。
+- **Q：会改原视频文件吗？**
+  不会。视频文件全程只读，不转码、不渲染、不生成代理文件。
+- **Q：我已经用稳定器了，画面很稳，还需要它吗？**
+  需要。**稳定器素材恰恰是它最准的场景**——陀螺仪曲线只剩干净的「开始转—平稳运镜—停下」，比手持更好找准起止点。稳定器不会帮你省掉前 8 秒走位。
+- **Q：和 auto-editor / LosslessCut 有什么区别？**
+  它们按声音大小或画面变化切；本工具按**相机物理角速度**切，不受现场嘈杂人声和光线变化影响。
 
 ---
 
 ## 支持这个项目
 
-本项目完全免费开源（MIT），所有功能无付费墙、不锁参数、不加水印。写这个工具的起因很简单：自己用索尼拍活动素材拍到手软，不想再把生命浪费在机械地拉入出点上。如果它帮你省下了几个小时，欢迎：
+完全免费开源（MIT），不收费、不锁功能、不加水印。如果它帮你省下了熬夜拉入出点的时间：
 
-- ⭐ 点个 **Star**，让更多用索尼拍活动 / Vlog 的人搜到它
-- 🧪 在 [Issues](https://github.com/249859849-droid/gyro-roughcut/issues) 贴一下你的 **相机型号 + 拍摄规格（分辨率/帧率）+ 命中率**，帮助完善机型兼容列表
-- ☕ 如果觉得好用想请作者喝杯咖啡回回血（开发时跟 AI 磨代码烧了不少 Token），赞赏二维码放在《使用说明》最末尾，不挂在首页：**[使用说明文末 · 请作者喝咖啡](docs/USAGE.md#support)**
-
-不打赏也完全可以放心用，源码全部开放，随便改、随便商用。
-
----
+- ⭐ 点个 **Star**，让更多用索尼拍活动 / Vlog 的朋友搜到它；
+- 🧪 在 [Issues](https://github.com/249859849-droid/gyro-roughcut/issues) 留下「相机型号 + 分辨率帧率 + 命中率」，真实的兼容反馈同样非常宝贵；
+- ☕ 想请作者喝杯咖啡、补贴开发烧掉的 Token 算力费（纯自愿）：二维码放在 **[使用说明最末尾](docs/USAGE.md#support)**，不挂在首页。不打赏随便用、随便改。
 
 ## License
 
 [MIT](LICENSE)
 
-免责声明：本工具仅用于处理你本人拥有或已获授权的视频素材与本地草稿。剪映草稿加密格式为非公开实现，作者不对剪辑软件版本更新导致的变化、或由此产生的草稿异常承担责任；写回前请务必确认备份已生成。
+免责声明：请只在你拥有或获授权处理的素材和草稿上使用本工具。剪映草稿格式为非公开实现，可能随软件更新变化；写回前请确认程序已生成 `.gyro_backup` 备份（或先试运行）。

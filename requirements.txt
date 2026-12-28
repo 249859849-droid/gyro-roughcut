@@ -1,3 +1,4 @@
 numpy>=1.20
-# 仅剪映草稿直写版（jianying_gyro_roughcut.py）需要
+# 仅剪映草稿直写需要（剪映模式下由菜单按需自动安装）：
+# Only needed for Jianying draft read/write (auto-installed on demand by the menu):
 pycryptodome>=3.18

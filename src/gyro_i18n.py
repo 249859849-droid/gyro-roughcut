@@ -45,9 +45,22 @@ def detect_lang(argv=None):
     return "zh"
 
 
+_EXPLICIT_SET = False
+
+
 def set_lang(lang):
-    global _LANG
+    global _LANG, _EXPLICIT_SET
     _LANG = "en" if _normalize(lang) == "en" else "zh"
+    _EXPLICIT_SET = True
+    return _LANG
+
+
+def init_lang(argv=None):
+    """Initial default language at startup; does not override an explicit set_lang() call."""
+    global _EXPLICIT_SET
+    if not _EXPLICIT_SET:
+        set_lang(detect_lang(argv))
+        _EXPLICIT_SET = False  # allow later entry-point overrides via set_lang()
     return _LANG
 
 

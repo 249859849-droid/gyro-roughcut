@@ -1,62 +1,116 @@
 # GyroRoughCut
 
-**English** | [简体中文](README.zh-CN.md) · [Usage Guide](docs/USAGE.en.md) · [FAQ](docs/FAQ.en.md)
+**English** | [简体中文 README](README.zh-CN.md) · [Usage Guide](docs/USAGE.en.md) · [FAQ](docs/FAQ.en.md)
 
 ![GyroRoughCut banner](docs/banner.svg)
 
-**Turn your camera's built-in gyroscope data into automatic in/out points, written straight into DaVinci Resolve or Jianying Pro timelines. Metadata-only reading, zero rendering, zero re-encoding, zero AI.**
+> **Drop clips on your timeline → double-click one file → press Enter twice. In/out points cut automatically.**
+> **115 4K clips finished in ~30–50 seconds in real-world tests. No AI, no internet, no video decoding, no rendering — original MP4 files are never modified.**
 
-> It never decodes a single video frame and never creates proxy files. Analyzing 115 4K clips takes roughly 30–50 seconds, and your original media files are opened strictly read-only.
+**Your gimbal keeps the shot steady; the gyroscope tells you which seconds are worth keeping.**
+Built for **Sony camera shooters** covering events, weddings, tours and Vlogs — especially gimbal footage, where smooth start/stop camera moves show up cleanly in gyroscope data. Tripod shots work too (automatically keeps the calmest 4–6s in the middle).
 
-**Your gimbal keeps the shot steady; the gyroscope tells you which seconds are worth keeping.** For events, weddings, conferences, food/shop tours, or Vlogs: the camera's IMU knows when the real camera move starts and stops — even before you ever press Play.
-
-### Tested on Sony A7S III — built on gyroscope physics, so any gyro-equipped camera is worth a try
-
-- **Proven on Sony α7S III (A7S3):** 115 real-world 4K59.94 clips went from **2225.80s → 500.19s (22.5% kept)** in **27–48s** of pure metadata reading, with 115/115 gyro hits.
-- **Why other gyro cameras can try it too:** the core engine reads the camera's **angular velocity & frame-level shake**, not image content or brand-specific video settings. Any camera that records gyroscope/IMU motion telemetry is, in principle, a candidate — the logic is sensor-agnostic.
-- **What works out of the box today:** the built-in parser reads **Sony's MP4 `rtmd` track**. So Sony bodies with in-body gyro recording work natively (full list below). For GoPro (GPMF), DJI (djmd), Insta360, Canon (CRM), etc., the container tags differ — they are **not parsed out of the box yet**, but the decision layer (`roughcut_decision.py`) can accept signals from a different parser layer (e.g. [telemetry-parser](https://github.com/AdrianEddy/telemetry-parser)) with minimal work.
-- **Safe fallback:** any clip whose gyro track or motion data is missing is **kept at its original length (`no_gyro`) and never blindly cut** — it is clearly flagged in the CSV report.
+Tested result (Sony A7S III, 4K 59.94fps, 115 clips): total duration **2225.8s → 500.2s kept (22.5%)**, 115/115 gyro hits, pure metadata reading took just **27–48 seconds**. It is a plain local program — deterministic Python, no AI models, no cloud.
 
 ---
 
-## What problem does it solve?
+## Which cameras work? (Read this before downloading)
 
-When shooting events on a gimbal or filming Vlogs handheld, the slowest part is rarely the cutting itself — it is **scrubbing through 50–300 clips one by one to find where the "real camera move starts" and where the "wrap-up / walking back" begins**. The first few seconds are walking into position and framing; the last few seconds are dropping the gimbal or reaching for the shutter. Only 4–5 seconds in the middle may actually be usable.
-
-GyroRoughCut reads the embedded **Sony `rtmd` 2000Hz 3-axis angular rate data**, detects the primary motion block from angular velocity and intra-frame shake, insets safe margins, and writes the in/out points into your editing timeline. **It never looks at pixels or listens to audio — only physical camera rotation.**
-
-### How it handles different shooting styles
-
-| How you shoot | Gyro signature | What GyroRoughCut does | Category |
-|---|---|---|---|
-| **Gimbal moves** (event follow-cam, wedding, tour, Vlog) | Clean net rotation while pushing the joystick/panning; minimal shake; crisp start/stop boundaries | Removes walking-into-position, test nudges, and wrap-up moves. Insets margins (default `0.6s` head / `0.5s` tail) and keeps the best `2.2–6s` segment | `motion` |
-| **Handheld shooting** | Clear camera motion mixed with hand tremor, whip-pans, and abrupt reframing | Rejects sudden whip-pans (>28°/s) and high-shake moments to pick the cleanest motion block; if the whole clip is shaky, conservatively keeps the calmest short slice and marks it for review | `motion` / `shaky_review` |
-| **Tripod / locked-off** | Near-zero angular rate, with bumps when touching the camera at the start/end | **Does NOT leave the whole clip untouched:** detects a static setup and trims the fumbling head/tail, keeping the calmest middle `4–6s` | `static` |
-| **No gyro data** (e.g. certain 4K120 modes, transcoded files with `rtmd` stripped) | No valid angular velocity samples | **Safe skip — strictly keeps original in/out points, never cuts blindly** | `no_gyro` |
-
-### Who is this for?
-
-- **Event / wedding / conference editors:** hundreds of gimbal clips to turn around fast, without spending all night marking in/out points by hand.
-- **Vlog / travel / street creators:** walking shots, push-ins, pull-outs, where the dead footage is longer than the usable footage.
-- **Gyroflow users:** rough-cut first with gyro data, then run IMU stabilization ([Gyroflow](https://gyroflow.xyz/) or Sony Catalyst) only on the keepers — cutting stabilization render time by 70–80%. *GyroRoughCut does rough cutting only, not stabilization; the two pair well together.*
-
-| Pipeline stage | Implementation |
-|---|---|
-| Data source | MP4 embedded `rtmd` track (read via `os.pread` — zero pixel decoding) |
-| Decision logic | Smoothed net angular rate (0.45s window) + inst-rate whip-pan filter + frame shake dispersion + block bridging; picks one primary segment per clip |
-| Output | Direct timeline in/out edits in Resolve (backup-first) or compact rebuild; optional FCP7 XML; per-clip CSV report |
-| Rendering / network / AI | **None.** No transcoding, no proxies, no stabilization, no internet calls, deterministic offline Python + NumPy |
+- **Works out of the box: Sony cameras with in-body gyro recording** (the program reads the Sony `rtmd` track inside MP4 files; tested on **Sony A7S III** — full compatible model list below).
+- **Non-Sony cameras (GoPro / DJI / Insta360 / Canon / smartphones) are NOT supported out of the box right now.** Those cameras also record gyro data, but in different container formats. If you run them here, their clips are tagged `no_gyro` and **kept at full original length** — safe, but not trimmed. (Developers can adapt the parser layer — see below.)
+- **Tripod shots work.** Static clips keep the calmest **4–6s middle slice**, trimming off the fumbling before recording and reaching to press stop.
+- **Transcoded / chat-app-compressed files** often lose the `rtmd` track. Those are also **kept at original length** — always use original camera-card MP4s.
 
 ---
 
-## Supported cameras
+## 3 steps to get started (double-click only, zero coding)
 
-Native parser targets **Sony MP4 `rtmd` angular-rate packets**, matching the family of Sony bodies with in-body gyro recording (consistent with [Gyroflow's Sony camera support list](https://docs.gyroflow.xyz/app/getting-started/supported-cameras/sony)):
+Regular users only ever need **one folder** in this repo: [`Start/`](Start). It contains just two files:
 
-- **Tested by the author:** **Sony α7S III (A7S III)** — 115 clips, 4K59.94, 2225.80s → 500.19s.
-- **Natively supported `rtmd` models:** α1, α7 IV, α7C / α7C II / α7CR, α7S III, α7R V, α9 III; FX3, FX6, FX9, FX30; ZV-E1, ZV-E10 / ZV-E10 II, ZV-1 / ZV-1 II / ZV-1F, a6700; RX0 II, RX100 VII, HXR-NX800.
-- **Other gyro cameras:** the physics-based decision engine is brand-agnostic, so footage from other gyro-equipped cameras can be adapted by feeding its IMU streams into `decide_primary_segment()`. Out of the box, non-Sony brands are not parsed and will safely show up as `no_gyro` (untrimmed).
-- **Important Sony note:** certain modes on some Sony bodies (such as **4K/120fps** on specific models) write an `rtmd` track container but **no motion samples** inside. Those clips are classified as `no_gyro` and **kept at their exact original length**.
+| Your computer | Double-click this file | Language |
+|---|---|---|
+| **Mac (macOS)** | **`Start/Mac.command`** | Menu follows your system language (press `L` inside the menu to switch zh / en anytime) |
+| **Windows** | **`Start/Windows.bat`** | Same menu (defaults to English on English Windows) |
+
+Everything inside `src/` is program internals — **you never need to open it**.
+
+### Step 1: Download and unzip (no git required)
+
+1. Click the green **`Code`** button at the top-right of this page → **`Download ZIP`** (or grab the latest release zip from [Releases](https://github.com/249859849-droid/gyro-roughcut/releases)).
+2. Unzip it into a normal folder (e.g. `gyro-roughcut` on your Desktop).
+
+(Git users can also run `git clone https://github.com/249859849-droid/gyro-roughcut.git`.)
+
+### Step 2: Make sure Python 3 is installed (one-time check)
+
+- **Windows:** Go to [python.org/downloads/windows/](https://www.python.org/downloads/windows/) and run **Windows installer (64-bit)**. On the **very first installer screen, tick `[x] Add python.exe to PATH`** at the bottom, then click `Install Now`.
+  *(Without this checkbox, double-clicking `.bat` cannot find Python. The launcher window also explains this and opens the download page for you if Python is missing.)*
+- **Mac:** macOS usually includes Python 3 — just try Step 3. If the window says Python 3 is missing, download the macOS installer from [python.org/downloads/macos/](https://www.python.org/downloads/macos/) and click Continue / Install.
+
+**Python packages install themselves on first run.** If your computer is missing `numpy` (or `pycryptodome` for Jianying), the menu asks before installing. Type `y` + Enter and it installs automatically online. You only do this once.
+
+### Step 3: Double-click and press Enter
+
+#### 🎬 DaVinci Resolve
+
+1. **Put your clips on a Resolve timeline** and make sure that timeline is open (not the Project Manager screen).
+2. Enable Resolve's built-in scripting permission once (no plugin needed):
+   Menu `DaVinci Resolve` → `Preferences` → `System` / `General` → set **"External scripting using" to "Local"** → **quit Resolve completely and reopen it**.
+3. Double-click **`Start/Mac.command`** (or **`Start/Windows.bat`** on Windows):
+   - Choose **`1` (DaVinci Resolve)** → Enter;
+   - Choose a mode — **just press Enter to pick the default `1`: auto-backup your current timeline, then trim it in place (recommended)**.
+4. After ~30–50s for ~115 clips, switch back to Resolve and press Space to review:
+   - A backup timeline named `<name>_original_backup_HHMMSS(untrimmed)` is in your Media Pool — switch back to it anytime to undo.
+   - In mode `1`, clip positions on the timeline stay unchanged. To close the gaps: select all → right-click `Delete Gaps` — or run mode **`2` (New compact timeline)** which builds a tightly packed timeline from scratch and leaves your original untouched.
+   - Menu options `3` (in-place copy keeping BGM sync), `4` (CSV report only, zero changes) and `5` (export FCP7 XML for Resolve / Premiere Pro / Final Cut Pro) are also in the menu.
+
+> **Mac blocks the first double-click? ("cannot be opened because the developer cannot be verified")**
+> Open **Finder** → find `Start/Mac.command` → **right-click (or Control-click) → Open → click Open again** in the dialog. This whitelists it permanently.
+> If macOS says you don't have permission to execute it, open **Terminal**, type `chmod +x ` (with a space at the end), drag `Mac.command` into the Terminal window, and press Enter. Then double-click as normal.
+
+#### 🎞️ Jianying Pro (剪映专业版, China desktop app)
+
+> **Note for international users:** This integration is for **Jianying Pro (剪映专业版)** — the mainland China desktop app. **International CapCut desktop is not guaranteed to use the same draft format.** Resolve users outside China get the full experience via the Resolve route above or FCP7 XML.
+
+1. **Create your draft in Jianying Pro** and place clips on the main video track (clips can live in any folder or drive).
+2. Double-click **`Start/Mac.command`** (or **`Start/Windows.bat`**):
+   - Choose **`2` (Jianying Pro)** → Enter;
+   - **First time: choose `1. Dry run`** (CSV report only — doesn't touch your draft and doesn't need to quit Jianying). Once you confirm it reads your clips properly, choose **`2. Apply rough cut`**;
+   - The menu lists your drafts (most recently edited first): **press Enter for the most recent one, type its number for a specific one, or drag a draft folder into the window**;
+   - Before writing, it asks for confirmation (`y`) and offers to quit Jianying for you (otherwise Jianying would overwrite your draft from memory). On Mac it reopens Jianying automatically when done.
+   - Not happy with the result? Run again → `2` → **`3. Restore from backup`** to revert the draft to how it was before (see *Restoring a Jianying draft from backup* below).
+
+> **Jianying version compatibility (important):** draft decryption is only verified on **Jianying Pro 12.1.0 for macOS**. **Windows Jianying and other versions are untested** — always run **Dry run (option 1)** first. If decryption fails, the program stops safely with a clear message and **does not touch your original draft**. If it works on your version, please tell us the version number in [Issues](https://github.com/249859849-droid/gyro-roughcut/issues)!
+
+---
+
+## How it cuts each kind of shot
+
+| Shot type / situation | Category | What it does |
+|---|---|---|
+| **Gimbal camera moves** (best use case) | `motion` | Trims walking-into-position and wrap-up (0.6s head / 0.5s tail insets by default); keeps **one best primary segment per clip** (~2–6s) |
+| **Tripod / locked-off** | `static` | Keeps the **calmest 4–6s middle section**, removing camera handling at head/tail |
+| **Very shaky handheld / whip-pans** | `shaky_review` | Conservatively keeps the calmest short slice (~1.5–2.8s) and flags it in CSV for your review |
+| **No gyro / non-Sony / transcoded / 4K120 with no motion samples** | `no_gyro` | **Strictly kept at original in/out points — never cut** |
+| **Missing source file / clip shorter than 2s** | `missing_file` / `too_short` | Left completely untouched |
+
+- **One clip = one primary segment.** A 30-second clip with three moves gives you **one best segment**, not three tiny fragments — your timeline stays clean.
+- **Timeline-bound only.** It only processes the clips you already placed on your timeline — it never scans random folders on your drive.
+
+### Supported Sony `rtmd` camera models
+
+Consistent with [Gyroflow's Sony camera support list](https://docs.gyroflow.xyz/app/getting-started/supported-cameras/sony):
+
+- **Tested by the author:** **Sony α7S III (A7S III)**
+- **Sony bodies recording `rtmd`:** α1, α7 IV, α7C / α7C II / α7CR, α7S III, α7R V, α9 III; FX3, FX6, FX9, FX30; ZV-E1, ZV-E10 / ZV-E10 II, ZV-1 / ZV-1 II / ZV-1F, a6700; RX0 II, RX100 VII, HXR-NX800.
+
+*(Models other than A7S III have not been individually verified on the author's desk, but use the same `rtmd` track family — feedback welcome. Certain models in modes like 4K120 write an `rtmd` container with no motion samples; these are safely skipped.)*
+
+### How does this relate to Gyroflow stabilization?
+
+**They do different jobs and pair beautifully.**
+- **Gimbal / [Gyroflow](https://gyroflow.xyz/)** solves *"is the image shaky?"* **GyroRoughCut** solves *"which seconds are worth keeping?"* It does **not** stabilize footage.
+- Recommended pipeline: rough-cut with GyroRoughCut (~40s to cut away 70–80% of wasted footage) → run Gyroflow stabilization **only on the keeper clips**. Far less rendering.
 
 ---
 
@@ -64,93 +118,46 @@ Native parser targets **Sony MP4 `rtmd` angular-rate packets**, matching the fam
 
 | Component | Requirement | Notes |
 |---|---|---|
-| Python | **≥ 3.9** | macOS / Windows / Linux |
-| Python packages | `numpy>=1.20` | Needed for `sliding_window_view` |
-| Jianying script extra dep | `pycryptodome` | Only needed for `jianying_gyro_roughcut.py` (already in `requirements.txt`) |
-| DaVinci Resolve | **18–21** (developed & tested on **21.2.2**) | Enable **Preferences → General → External scripting using: Local**. Uses Blackmagic's official `DaVinciResolveScript` API — **no plugin to install**. |
-| Jianying Pro (剪映专业版) | **12.1.0 on macOS** (tested) | Reads/writes local project drafts offline. Jianying Pro is the **China desktop edition** of CapCut — *international CapCut desktop projects are not guaranteed to use the same encryption format*. Always run `--dry-run` first on untested versions. |
-
-Jianying's draft encryption format is undocumented, so cross-version compatibility is **not guaranteed**. If your version cannot be decrypted, open an [Issue](https://github.com/249859849-droid/gyro-roughcut/issues) with your version number, or use the Resolve route / FCP7 XML export instead.
+| Python | **≥ 3.9** | macOS / Windows |
+| Python packages | `numpy`, `pycryptodome` (Jianying only) | Auto-install offered on first run |
+| DaVinci Resolve | **18–21** (tested on **21.2.2**) | Official `DaVinciResolveScript` API — no plugin needed. Requires "External scripting using: Local". |
+| Jianying Pro | **macOS 12.1.0** (verified) | China desktop edition; Windows & other versions untested — dry-run first. |
 
 ---
 
-## Installation
+## Advanced: command-line flags & tuning (optional — skip if you double-click)
+
+Double-clicking files in `Start/` is enough for daily use. For scripts or fine-tuning, you can run the Python entry points in `src/` directly (`--lang en` forces English messages and English CSV filenames/headers/reasons; default follows system locale):
+
+<details>
+<summary><b>Click to expand CLI commands and tuning recipes</b></summary>
+
+### DaVinci Resolve (`src/gyro_roughcut.py`)
 
 ```bash
-git clone https://github.com/249859849-droid/gyro-roughcut.git
-cd gyro-roughcut
-python3 -m pip install -r requirements.txt
+# Dry run: CSV report only, never touches Resolve
+python3 src/gyro_roughcut.py --lang en --dry-run
+
+# Auto-backup current timeline, then trim it in place (default)
+python3 src/gyro_roughcut.py --lang en --mode trim_backup
+
+# Build a new tightly-packed timeline (original untouched)
+python3 src/gyro_roughcut.py --lang en --mode new_compact
+
+# Duplicate timeline and trim the copy (keeps positions & BGM sync)
+python3 src/gyro_roughcut.py --lang en --mode inplace_copy
+
+# Export FCP7 XML only (importable into Resolve / Premiere Pro / Final Cut Pro)
+python3 src/gyro_roughcut.py --lang en --xml-only
+
+# Offline folder scan (no Resolve needed) -> CSV or XML
+python3 src/gyro_roughcut.py --folder /path/to/footage --dry-run --lang en
+python3 src/gyro_roughcut.py --folder /path/to/footage --xml-only --lang en
 ```
 
-On Windows, use `py -3 -m pip install -r requirements.txt` if `python3` is not on PATH.
+**Safety guard against double-trimming:** if most clips on your timeline are already trimmed away from their original source bounds, write modes abort safely (exit code `3`) to prevent cutting clips shorter and shorter. Switch back to the untrimmed backup timeline before re-running.
 
-### Double-click launchers (no terminal needed)
-
-- **English launchers (ASCII filenames & output — recommended for non-Chinese systems):**
-  - macOS: double-click `.command` files in [`launchers/en/macOS/`](launchers/en/macOS/)
-  - Windows: double-click `.bat` files in [`launchers/en/Windows/`](launchers/en/Windows/)
-- **Chinese launchers:** `launchers/macOS/` (`.command`) and `launchers/Windows/` (`.bat`)
-
-All launchers check dependencies on first run and offer to install missing packages for you (type `y`).
-
-| English launcher | What it runs |
-|---|---|
-| `01_Resolve_Backup_And_Trim` | `--mode trim_backup` (auto-backs up timeline, then trims in place) |
-| `02_Resolve_New_Compact_Timeline` | `--mode new_compact --yes` (builds a new timeline, original untouched) |
-| `03_Resolve_Inplace_Copy_Keep_BGM` | `--mode inplace_copy --yes` (trims a duplicate timeline in place, keeps clip positions & BGM alignment) |
-| `04_Resolve_Report_Only` | `--dry-run` (CSV report only, zero timeline changes) |
-| `05_Resolve_Export_FCP7_XML` | `--xml-only` (exports FCP7 XML for Resolve / Premiere Pro / Final Cut Pro) |
-| `06_Jianying_RoughCut` | Lists Jianying drafts, prompts for draft selection, auto-quits Jianying before writing (macOS), then reopens it |
-
----
-
-## Language support (English / Chinese)
-
-Both CLI entry points support `--lang`:
-
-- `--lang en`: English help, terminal messages, CSV filename & headers, decision reasons, and timeline naming suffixes.
-- `--lang zh`: Chinese output (the default when locale is Chinese or unset, preserving existing Chinese workflows).
-- Auto-detection: without `--lang`, it checks `GYRO_LANG` env var, then `LC_ALL` / `LC_MESSAGES` / `LANG` system locale. So on an English macOS/Linux system it automatically speaks English.
-
-```bash
-python3 gyro_roughcut.py --lang en --help
-GYRO_LANG=en python3 gyro_roughcut.py --dry-run   # persistent English without passing --lang every time
-```
-
----
-
-## Quick start
-
-### Route A: DaVinci Resolve (official API, most reliable & cross-platform)
-
-1. Drag your gyro-equipped clips onto a DaVinci Resolve timeline and keep that project/timeline active.
-2. Turn on **Preferences → General → External scripting using: Local** (restart Resolve after changing it for the first time) and leave Resolve running.
-3. Double-click an English launcher or run from the terminal:
-
-```bash
-# Dry run: analyze and save CSV to Desktop, touch nothing (try this first!)
-python3 gyro_roughcut.py --lang en --dry-run
-
-# Recommended: auto-backup current timeline, then trim it in place
-python3 gyro_roughcut.py --lang en --mode trim_backup
-
-# Build a new compact timeline from scratch, leaving original untouched
-python3 gyro_roughcut.py --lang en --mode new_compact --yes
-
-# Duplicate timeline and trim in place on the copy (keeps original spacing / BGM sync)
-python3 gyro_roughcut.py --lang en --mode inplace_copy --yes
-
-# Export FCP7 xmeml XML only -> import into Resolve, Adobe Premiere Pro, or Final Cut Pro
-python3 gyro_roughcut.py --lang en --xml-only
-
-# Offline folder scan: no Resolve needed, analyzes a footage folder into CSV / XML
-python3 gyro_roughcut.py --lang en --folder /path/to/footage --dry-run
-python3 gyro_roughcut.py --lang en --folder /path/to/footage --xml-only
-```
-
-**Safety guard against double-trimming:** if a timeline's clips have already been trimmed inside their original source bounds, a write run is blocked (exit code `3`) unless you explicitly pass `--yes` — so you never accidentally cut clips shorter and shorter. Switch back to the auto-created backup timeline (`<Timeline>_original_backup_HHMMSS(untrimmed)`) and run again.
-
-If Resolve cannot be found automatically, point to Blackmagic's official scripting environment explicitly:
+Custom scripting API paths (only needed if auto-detection fails):
 
 | OS | `RESOLVE_SCRIPT_API` | `RESOLVE_SCRIPT_LIB` |
 |---|---|---|
@@ -158,139 +165,137 @@ If Resolve cannot be found automatically, point to Blackmagic's official scripti
 | Windows | `C:\Program Files\Blackmagic Design\DaVinci Resolve\Support\Developer\Scripting` | `C:\Program Files\Blackmagic Design\DaVinci Resolve\fusionscript.dll` |
 | Linux | `/opt/resolve/Developer/Scripting` | `/opt/resolve/libs/fusionscript.so` |
 
-### Route B: Jianying Pro / 剪映专业版 (timeline-bound drafts)
-
-> **Note for international users:** this route is for **Jianying Pro (剪映专业版, China desktop app)**, whose local draft files are encrypted in a format specific to that app. It was verified on **Jianying Pro 12.1.0 for macOS**. International CapCut desktop or other Jianying versions may fail to decrypt — always run `--dry-run` first. It does **not** apply stabilization ("不增稳"); it only edits in/out points.
-
-1. Clips can live in any folder or drive — just arrange them on the main Jianying timeline and save the draft. The script resolves each segment's absolute file path from the draft (`material_id`).
-2. **Quit Jianying Pro completely** before writing (otherwise Jianying's in-memory state overwrites your draft).
-3. Run:
+### Jianying Pro (`src/jianying_gyro_roughcut.py`)
 
 ```bash
-# List readable drafts (shows index numbers for --index)
-python3 jianying_gyro_roughcut.py --lang en --list
-
-# Dry run on a draft by name or by index from --list
-python3 jianying_gyro_roughcut.py "DraftName" --dry-run --lang en
-python3 jianying_gyro_roughcut.py --index 2 --dry-run --lang en
-
-# Write back into the draft (backs up all draft mirrors first)
-python3 jianying_gyro_roughcut.py "DraftName" --apply --lang en
+python3 src/jianying_gyro_roughcut.py --lang en --list                       # list readable drafts (up to 30)
+python3 src/jianying_gyro_roughcut.py --index 2 --dry-run --lang en          # dry-run by list index
+python3 src/jianying_gyro_roughcut.py "DraftName" --apply --lang en          # write by draft name (quit Jianying first)
+python3 src/jianying_gyro_roughcut.py /path/to/draft_folder --apply --lang en
 ```
 
-Custom draft locations (e.g. external SSD):
+For drafts stored on external drives or custom folders, pass the folder path directly or set `JIANYING_DRAFT_ROOTS` (separate multiple paths with `:` on macOS/Linux, `;` on Windows).
 
-```bash
-python3 jianying_gyro_roughcut.py /path/to/draft_folder --apply --lang en
-export JIANYING_DRAFT_ROOTS="/Volumes/MyDrive/Drafts:/another/drafts/path"
-```
-
-**Backup & restore:** before writing, `.gyro_backup/` inside the draft folder receives the original encrypted `draft_content.json.<timestamp>.enc.bak`, a decrypted plain-text snapshot, and backups of all timeline mirror files. To restore, quit Jianying and copy the `.enc.bak` file(s) back over `draft_content.json` (and `Timelines/*/draft_content.json` mirrors).
-
----
-
-## Tuning parameters
-
-Both entry points share the same decision parameters:
+### Parameters & practical recipes
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--lead-in` | `0.6` | Seconds to inset after motion starts (skips initial wobble) |
-| `--tail-out` | `0.5` | Seconds to advance the out-point before motion ends |
-| `--max-len` | `6.0` | Max seconds kept per clip |
-| `--min-len` | `2.0` | Minimum candidate segment length (shorter candidates are not kept alone unless source clip itself is tiny) |
-| `--thr-in` | `2.2` | Net angular rate threshold (deg/s) to enter a motion state |
-| `--thr-out` | `1.5` | Net angular rate threshold (deg/s) to exit a motion state |
-| `--workers` | `2` | Parallel gyro-reading threads (2 is HDD-seek friendly) |
-| `--track` | `1` | Video track number for Resolve (`1` = V1) |
-| `--lang` | auto | `en` or `zh` |
+| `--lead-in` | `0.6` | Seconds to inset after motion starts |
+| `--tail-out` | `0.5` | Seconds to advance out-point before motion ends |
+| `--max-len` | `6.0` | Max kept seconds for a motion segment (does not affect tripod `static` length) |
+| `--min-len` | `2.0` | Minimum candidate motion segment length |
+| `--thr-in` | `2.2` | Enter-motion net angular rate threshold (deg/s) |
+| `--thr-out` | `1.5` | Exit-motion net angular rate threshold (deg/s) |
+| `--workers` | `2` | Parallel gyro-reading threads (2 is HDD-friendly) |
+| `--track` | `1` | Resolve video track number (`1` = V1) |
 
-### Practical tuning recipes by shooting scenario
+Test with `--dry-run` first; remove `--dry-run` once happy:
 
-Test with `--dry-run` first (append flags), and once happy, run the real write command with the same flags.
-
-| Scenario | Typical issue | Suggested flags (Resolve example) | Why it works |
+| Scenario | Typical issue | Suggested flags | Note |
 |---|---|---|---|
-| **Slow gimbal push / pan** (moody b-roll) | Very gentle motion may fall below default `2.2°/s` threshold or get trimmed too short | `--thr-in 1.5 --thr-out 1.0 --lead-in 0.4 --tail-out 0.4` | Lowers enter/exit angular-rate gates so slow, smooth moves register as one clean block |
-| **Fast event follow-cam** (weddings, trade shows) | Multiple moves in one clip; only want the cleanest 1–2 segments | `--max-len 4.5 --lead-in 0.7 --tail-out 0.5` | Shortens max clip length and insets start harder to remove acceleration wobble |
-| **Handheld with noticeable whip-pans** | Unsteady start/end framing | `--lead-in 0.9 --tail-out 0.7` | Cuts deeper into both ends, protecting the calmest middle section |
-| **Tripod talking-head + occasional b-roll** | Long static takes are left too long | Tripod needs no tuning — auto-picks calmest middle `4–6s` | Controlled by `static_min_len` (default `4s`) / `static_max_len` (default `6s`) in `roughcut_decision.py` `DEFAULTS` |
+| **Slow gimbal push / pan** | Gentle moves fall below default threshold | `--thr-in 1.5 --thr-out 1.0 --lead-in 0.4 --tail-out 0.4` | Lower gate catches slow, smooth moves |
+| **Fast event follow-cam** | Too much acceleration wobble; want the single cleanest segment | `--max-len 4.5 --lead-in 0.7 --tail-out 0.5` | Each clip already yields just one primary segment; this tightens it |
+| **Handheld with whip-pans** | Unsteady start/end framing | `--lead-in 0.9 --tail-out 0.7` | Cuts deeper into both ends |
+| **Tripod static shots too long** | Want shorter than 4–6s | Edit `static_min_len` / `static_max_len` in `DEFAULTS` inside `src/roughcut_decision.py` | Static length is controlled by these two values, not `--max-len` |
 
-> **Design choice:** one clip = one primary segment ("one-shot one-block"). A long 30-second clip with three separate moves yields **one best segment**, not three tiny sub-clips — keeping your timeline clean and unfragmented.
+</details>
 
----
-
-## Output & sample report
-
-Sample CSV: [`examples/sample_report.csv`](examples/sample_report.csv).
-
-When run in English mode (`--lang en`), Resolve reports are saved to your Desktop as `gyro_roughcut_report_YYYYMMDD_HHMMSS.csv` (UTF-8 with BOM, so Excel opens it without garbled characters) with English headers:
-
-- `Index`, `Clip name`, `Original span (s)`, source in/out frames (original & new), `New clip length (s)`, `Head trim (s)`, `Tail trim (s)`
-- `Category` (human-readable label for `motion`, `static`, `shaky_review`, `no_gyro`, `missing_file`, `too_short`), `Confidence (0-1)`, `Decision reason` (motion block interval, net rotation °/s, shake value), `Source file path`.
-
-Jianying's English report is saved as `jianying_gyro_roughcut_<draft>_<timestamp>.csv` with matching English columns.
+CSV reports are saved to your **Desktop** (UTF-8 with BOM — opens cleanly in Excel). A sample report is at [`examples/sample_report.csv`](examples/sample_report.csv).
 
 ---
 
-## Project structure
+## Restoring a Jianying draft from backup (one-click undo)
+
+Every time the program writes a Jianying draft, it first backs up **all mirror files** into `.gyro_backup/` inside that draft's folder and saves a backup manifest.
+
+### Easiest: one-click restore from the menu (no renaming files by hand)
+
+1. Double-click `Start/Mac.command` (or `Start/Windows.bat` on Windows) → choose **`2` (Jianying Pro)**.
+2. In the Jianying menu, choose **`3. Restore from backup`**.
+3. Pick your draft as usual. The program lists available backups (newest first) — **type a number and press Enter**.
+4. If Jianying is running, it offers to quit it. Confirm (`y`) and the program **restores every mirror file back to its exact original filename in one shot** (it also saves the current state into `.gyro_backup/before_restore_*` first, just in case), then reopens Jianying on Mac.
+
+Command line alternative (advanced):
+
+```bash
+# Preview available backups for a draft (read-only)
+python3 src/jianying_gyro_roughcut.py --index 2 --restore --lang en
+
+# Restore latest backup (quit Jianying first; --apply actually performs the write)
+python3 src/jianying_gyro_roughcut.py --index 2 --restore --apply --lang en
+
+# Restore a specific backup timestamp
+python3 src/jianying_gyro_roughcut.py "DraftName" --restore 20261228_093000 --apply --lang en
+```
+
+<details>
+<summary><b>Manual file-by-file restore (fallback only — click to expand)</b></summary>
+
+Jianying keeps **5 types of draft mirrors** (root `draft_content.json`, `draft_content.json.bak`, `template-2.tmp`, plus `Timelines/<id>/draft_content.json` and `Timelines/<id>/template-2.tmp`). `.gyro_backup/` stores each one separately (with `/` replaced by `_` and a timestamp suffix):
+
+| File inside `.gyro_backup` | Restore to (inside draft folder) |
+|---|---|
+| `draft_content.json.<timestamp>.enc.bak` | `draft_content.json` |
+| `draft_content.json.bak.<timestamp>.bak` | `draft_content.json.bak` |
+| `template-2.tmp.<timestamp>.bak` | `template-2.tmp` |
+| `Timelines_<id>_draft_content.json.<timestamp>.bak` | `Timelines/<id>/draft_content.json` |
+| `Timelines_<id>_template-2.tmp.<timestamp>.bak` | `Timelines/<id>/template-2.tmp` |
+
+**Always quit Jianying completely before manual restoring, and restore all mirrors from the same run timestamp together** — restoring only `draft_content.json` lets un-restored stale mirrors overwrite your rollback. Using menu option `3` avoids this risk entirely.
+</details>
+
+> **Privacy note:** `.gyro_backup` also contains a decrypted `.plain.json` copy of your draft (with file paths and project contents). **Do not upload your `.gyro_backup` folder to public sites or attach it to GitHub Issues.**
+
+---
+
+## Project structure (clean root)
 
 ```
 .
-├── gyro_roughcut.py            # Main program: Resolve direct API / offline folder scan / FCP7 XML export
-├── rtmd_gyro.py                # Sony rtmd gyro metadata reader (os.pread, read-only)
-├── roughcut_decision.py        # Core "one-shot one-primary-segment" decision engine (pure NumPy)
-├── gyro_i18n.py                # Lightweight Chinese/English language helper (--lang / GYRO_LANG / locale)
-├── jianying_gyro_roughcut.py   # Jianying Pro timeline rough cut (offline draft read/write, auto backup)
-├── jianying_draft_crypto.py    # Jianying draft encryption/decryption + round-trip verification
-├── launchers/
-│   ├── en/macOS/               # English double-click launchers (.command, pure ASCII)
-│   ├── en/Windows/             # English double-click launchers (.bat, ASCII + CRLF)
-│   ├── macOS/                  # Chinese macOS launchers
-│   └── Windows/                # Chinese Windows launchers
-├── docs/
-│   ├── USAGE.en.md             # English detailed usage guide (with optional coffee tip at the end)
-│   ├── USAGE.md                # 中文详细使用说明
-│   ├── FAQ.en.md / FAQ.md      # English / 中文 FAQ
-│   └── SPONSOR.md              # Support info (bilingual, text-only)
-├── README.md                   # English README (this page)
-├── README.zh-CN.md             # 中文完整 README
-└── examples/                   # Sample report CSV
+├── Start/                         # 👈 The ONLY folder regular users need: double-click to run
+│   ├── Mac.command                # macOS double-click entry -> bilingual menu
+│   └── Windows.bat                # Windows double-click entry -> bilingual menu
+├── src/                           # Program code & internal modules (you don't need to open this)
+│   ├── menu.py                    # Interactive Chinese/English menu
+│   ├── gyro_roughcut.py           # Resolve API / offline folder scan / FCP7 XML export
+│   ├── jianying_gyro_roughcut.py  # Jianying draft rough cut
+│   ├── rtmd_gyro.py               # Sony rtmd gyroscope reader (read-only)
+│   ├── roughcut_decision.py       # In/out decision engine (pure NumPy)
+│   ├── gyro_i18n.py               # Chinese/English translation helper
+│   └── jianying_draft_crypto.py   # Local Jianying draft encryption/decryption
+├── docs/                          # Guides, FAQ and support pages (English + Chinese)
+├── examples/                      # Sample CSV report
+├── README.md                      # English README (this page)
+└── README.zh-CN.md                # 中文说明
 ```
+
+**Developers: want non-Sony cameras?** Only the data-reading layer is brand-specific. Parse gyro data from GoPro GPMF / DJI `djmd` / etc. (for example via [telemetry-parser](https://github.com/AdrianEddy/telemetry-parser)) and feed angular-rate + shake signals into `src/roughcut_decision.py` — the decision and output layers are brand-agnostic. PRs welcome; see [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md).
 
 ---
 
-## FAQ (short version — [full FAQ here](docs/FAQ.en.md))
+## Quick FAQ ([full FAQ →](docs/FAQ.en.md))
 
-**Q: Do I need any Resolve plugin, network connection, or AI API?**
-No. The Resolve version calls Blackmagic's built-in official Python scripting API. Everything runs 100% offline and deterministically.
-
-**Q: Does it modify my original video files?**
-Never. Files are opened read-only and read with `os.pread`. Only timeline in/out metadata changes, and backups are made first.
-
-**Q: I already use a gimbal so my footage is stable — why do I need this?**
-A gimbal fixes *shake*, not *footage selection*. It doesn't know that your first 8 seconds were walking into position. Gimbal footage actually produces the cleanest gyro curves, which makes start/stop detection more accurate.
-
-**Q: How is this different from auto-editor or LosslessCut?**
-They cut by audio loudness or visual scene changes. GyroRoughCut cuts by **physical camera rotation** (gyro angular rate), so it works regardless of background noise or lighting.
-
-**Q: Can I use this with GoPro / DJI / Insta360 / iPhone footage?**
-Out of the box, no — those formats store gyro metadata in different containers (or none at all in standard camera MP4s). Non-Sony files safely remain untrimmed (`no_gyro`). The decision engine itself only needs angular-rate/shake arrays, so adapting another parser is straightforward (PRs welcome!).
+- **Q: Do I need any Resolve plugin, internet access, or AI subscription?**
+  No. Pure local Python using Resolve's built-in official API or reading local Jianying drafts. 100% offline.
+- **Q: Will it modify or re-encode my original video files?**
+  Never. Media files are opened read-only. Only timeline in/out points change, and backups are made first.
+- **Q: I already shoot on a gimbal — is this still useful?**
+  Yes — **gimbal footage is its best use case**. A gimbal removes hand tremor, leaving crystal-clear start/stop rotation signals, but it doesn't know you spent the first 8 seconds walking into position.
+- **Q: How is this different from auto-editor or LosslessCut?**
+  Those cut by audio volume or visual changes. GyroRoughCut cuts by **physical camera rotation**, unaffected by noisy rooms or lighting.
 
 ---
 
 ## Support the project
 
-GyroRoughCut is **100% free and open source (MIT)** — no feature locks, no trial limits, no watermarks.
+GyroRoughCut is **100% free and open source (MIT)** — no paywalls, no watermarks, no pro version.
 
-- ⭐ Give it a **Star** on GitHub so more gimbal shooters find it.
-- 🧪 Open an [Issue](https://github.com/249859849-droid/gyro-roughcut/issues) with your **camera model + resolution/frame rate + gyro hit rate** (tested or adapted cameras welcome).
-- ☕ Want to buy the author a coffee? There is a voluntary tip QR code and a story about the **~300 million tokens** of AI coding it took to build this at the **bottom of the Usage Guide** — see [`docs/USAGE.en.md` → Support](docs/USAGE.en.md#support) / [`docs/USAGE.md`](docs/USAGE.md#support). No payment wall, ever.
-
----
+- ⭐ Give it a **Star** on GitHub so more Sony gimbal shooters find it.
+- 🧪 Open an [Issue](https://github.com/249859849-droid/gyro-roughcut/issues) with your **camera model + resolution/frame rate + gyro hit rate** — real compatibility reports are equally valuable to the project.
+- ☕ If it saved you hours and you'd like to help cover the AI coding token bill (~300 million tokens burned while building it — voluntary, never required), there's a tip QR code at the **bottom of the Usage Guide**: [`docs/USAGE.en.md` → Support](docs/USAGE.en.md#support). It also explains what to do if you don't use WeChat Pay.
 
 ## License
 
 [MIT](LICENSE)
 
-**Disclaimer:** Use this tool only on footage and projects you own or are authorized to edit. Jianying Pro's draft format is undocumented and subject to change across app updates; the author is not responsible for draft anomalies caused by third-party app updates or misuse. Always verify that the `.gyro_backup` backup has been created (or run `--dry-run` first).
+**Disclaimer:** Use this tool only on footage and projects you own or are authorized to edit. Jianying Pro's draft format is undocumented and subject to change; always confirm `.gyro_backup` exists (or run a dry run first) before writing. Source media files are never altered by this tool.

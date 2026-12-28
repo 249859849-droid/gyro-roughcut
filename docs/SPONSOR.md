@@ -8,7 +8,7 @@ I built this tool to solve a real headache from my own event shooting with Sony 
 
 ### Free ways to support (just as valuable!)
 1. **Star this repo ⭐** — helps other gimbal & Sony shooters discover it on GitHub.
-2. **Share real compatibility data** in [GitHub Issues](https://github.com/249859849-droid/gyro-roughcut/issues): **camera model + resolution/frame rate + gyro hit rate + gimbal/handheld/tripod usage**. Real-world test reports are rarer and more useful than money.
+2. **Share real compatibility data** in [GitHub Issues](https://github.com/249859849-droid/gyro-roughcut/issues): **camera model + resolution/frame rate + gyro hit rate + gimbal/handheld/tripod usage**. Real-world test reports are equally valuable.
 3. **Tell a friend** who shoots events, weddings, or Vlogs on a gimbal.
 
 ### About tipping (totally optional, never unlocks anything)
@@ -29,7 +29,7 @@ Thank you, and I hope the tool genuinely saves you hours of editing.
 ### 不花钱的支持（同样非常有用）
 
 1. **点个 Star ⭐**：让 GitHub 把它推给更多用索尼相机的剪辑师和摄影师。
-2. **分享你的使用场景与实测数据**：在 [GitHub Issues](https://github.com/249859849-droid/gyro-roughcut/issues) 贴出你的 **相机型号 + 分辨率/帧率 + `rtmd` 命中率 + 稳定器/手持使用情况**。真实的兼容性反馈比钱更稀缺，能直接帮助完善适配列表。
+2. **分享你的使用场景与实测数据**：在 [GitHub Issues](https://github.com/249859849-droid/gyro-roughcut/issues) 贴出你的 **相机型号 + 分辨率/帧率 + `rtmd` 命中率 + 稳定器/手持使用情况**。真实的兼容性反馈同样非常宝贵，能直接帮助完善适配列表。
 3. **告诉身边拍活动 / Vlog 的朋友**：口口相传对小工具最实在。
 
 ### 关于打赏（随缘，量力而行）

@@ -14,6 +14,12 @@ import json
 import os
 import random
 import string
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gyro_i18n import T, init_lang  # noqa: E402
+
+init_lang(sys.argv)
 
 OFFSETS = [0, 7, 20, 33, 40, 47, 59, 66, 76, 89, 99, 127]
 ALPHABET = string.ascii_letters + string.digits + "+/"
@@ -24,7 +30,9 @@ def _get_aes():
         from Crypto.Cipher import AES
         return AES
     except ImportError:
-        raise RuntimeError("需要 pycryptodome：/usr/bin/python3 -m pip install --user pycryptodome")
+        raise RuntimeError(T(
+            "缺少 pycryptodome 组件，请运行：python3 -m pip install pycryptodome（Windows 用 python -m pip install pycryptodome）",
+            "Missing package pycryptodome. Please run: python3 -m pip install pycryptodome (on Windows: python -m pip install pycryptodome)"))
 
 
 def is_encrypted(path):
@@ -40,12 +48,12 @@ def decrypt_text(s):
     AES = _get_aes()
     keyiv = "".join(s[o:o + 4] for o in OFFSETS)
     if len(keyiv) != 48:
-        raise ValueError("密文长度或偏移不符")
+        raise ValueError(T("草稿密文格式无法识别（长度或偏移不符）——当前剪映版本可能不支持离线解密", "Unrecognized draft encryption format (length/offset mismatch) — this Jianying version may not support offline decryption"))
     rm = set(i for o in OFFSETS for i in range(o, o + 4))
     clean = "".join(ch for i, ch in enumerate(s) if i not in rm)
     raw = base64.b64decode(clean, validate=True)
     if len(raw) < 17:
-        raise ValueError("密文过短")
+        raise ValueError(T("草稿密文过短或已损坏（当前剪映版本可能不支持离线解密）", "Draft ciphertext is too short or corrupted (this Jianying version may not support offline decryption)"))
     key = keyiv[:32].encode("ascii")
     nonce = keyiv[32:48].encode("ascii")
     pt = AES.new(key, AES.MODE_GCM, nonce=nonce).decrypt_and_verify(raw[:-16], raw[-16:])
@@ -66,13 +74,13 @@ def encrypt_text(plain):
     for i, off in enumerate(OFFSETS):
         pos = off - 4 * i
         if pos < prev or pos > len(b64):
-            raise ValueError("偏移不合法")
+            raise ValueError(T("内部加密偏移错误", "Internal encryption offset error"))
         chunks.append(b64[prev:pos])
         chunks.append(keyiv[4 * i:4 * i + 4])
         prev = pos
     chunks.append(b64[prev:])
     out = "".join(chunks)
-    assert decrypt_text(out) == plain, "加密回环自检失败"
+    assert decrypt_text(out) == plain, T("加密回环自检失败", "Encryption round-trip self-check failed")
     return out
 
 
@@ -90,4 +98,4 @@ def save_json_atomic(path, obj, encrypted=True, pretty=False):
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(data)
     os.replace(tmp, path)
-    assert load_json(path) == obj, "写回后回读校验失败"
+    assert load_json(path) == obj, T("写回后回读校验失败", "Read-back verification after write failed")

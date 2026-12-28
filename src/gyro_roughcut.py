@@ -3,17 +3,16 @@
 """GyroRoughCut: fast auto rough-cut from Sony in-body gyro (rtmd) metadata.
 Sony 机内陀螺仪（rtmd）极速初剪独立程序（不解码视频画面、零渲染、零重编码、不经过大模型）。
 
-Usage (English):  python3 gyro_roughcut.py --lang en --dry-run
+Usage (English):  python3 src/gyro_roughcut.py --lang en --dry-run
 Language:         --lang en | --lang zh (auto-detects GYRO_LANG or system locale)
+Note:             Most users don't need this command — just double-click Start/Mac.command or Start/Windows.bat.
 
-中文用法：
-
-用法：
-  python3 gyro_roughcut.py                        # 直接初剪当前达芬奇时间线 -> 新建初剪时间线（推荐）
-  python3 gyro_roughcut.py --mode inplace_copy    # 复制当前时间线，在副本上原地裁短（保留 BGM 对齐与原间距）
-  python3 gyro_roughcut.py --mode inplace         # 直接在原时间线上原地裁短（危险，默认禁止，需加 --yes）
-  python3 gyro_roughcut.py --dry-run              # 只分析并生成 CSV 报告，完全不改达芬奇任何东西
-  python3 gyro_roughcut.py --folder <素材文件夹>   # 不连达芬奇，直接扫素材文件夹出初剪报告
+中文用法（推荐直接双击 Start 文件夹里的启动器，无需敲命令）：
+  python3 src/gyro_roughcut.py                        # 直接初剪当前达芬奇时间线（自动备份）
+  python3 src/gyro_roughcut.py --mode inplace_copy    # 复制当前时间线，在副本上原地裁短（保留 BGM 对齐与原间距）
+  python3 src/gyro_roughcut.py --mode inplace         # 直接在原时间线上原地裁短（危险，默认禁止，需加 --yes）
+  python3 src/gyro_roughcut.py --dry-run              # 只分析并生成 CSV 报告，完全不改达芬奇任何东西
+  python3 src/gyro_roughcut.py --folder <素材文件夹>   # 不连达芬奇，直接扫素材文件夹出初剪报告
 
 参数微调：
   --lead-in 0.6       入点往里走的秒数（开始运镜后再往里收 0.5~1 秒）
@@ -33,13 +32,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 from rtmd_gyro import extract_motion_signals          # noqa: E402
 from roughcut_decision import decide_primary_segment  # noqa: E402
-from gyro_i18n import T, set_lang, detect_lang, get_lang  # noqa: E402
+from gyro_i18n import T, set_lang, detect_lang, get_lang, init_lang  # noqa: E402
 
-set_lang(detect_lang())
+init_lang()
 
 
 # ---------------------------------------------------------------------------
@@ -229,7 +229,7 @@ def analyze_folder(folder, cfg, workers=4, src_fps=59.94):
 def write_csv(results, orig_dur_total, out_dir=None):
     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     desktop = os.path.expanduser("~/Desktop")
-    target_dir = out_dir if out_dir else (desktop if os.path.isdir(desktop) else HERE)
+    target_dir = out_dir if out_dir else (desktop if os.path.isdir(desktop) else ROOT)
     en = get_lang() == "en"
     csv_path = os.path.join(target_dir, f"gyro_roughcut_report_{ts}.csv" if en else f"陀螺仪初剪报告_{ts}.csv")
 
@@ -496,13 +496,14 @@ def write_fcp7_xml(results, fps, project_name=None, with_audio=True):
     """
     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     desktop = os.path.expanduser("~/Desktop")
-    target_dir = desktop if os.path.isdir(desktop) else HERE
-    xml_path = os.path.join(target_dir, f"陀螺仪初剪_{ts}.xml")
+    target_dir = desktop if os.path.isdir(desktop) else ROOT
+    xml_path = os.path.join(target_dir, T(f"陀螺仪初剪_{ts}.xml", f"gyro_roughcut_{ts}.xml"))
 
     clips = [r for r in results
              if r.get("path") and r["new_src_e_frame"] > r["new_src_s_frame"]]
     if not clips:
-        raise RuntimeError("没有可写入 XML 的有效片段（请确认素材路径存在）")
+        raise RuntimeError(T("没有可写入 XML 的有效片段（请确认素材路径存在）",
+                             "No valid clips to write into XML (please verify clip source paths exist)"))
 
     tb = max(1, int(round(fps)))
     ntsc = "TRUE" if abs(fps - tb) > 1e-6 else "FALSE"
@@ -658,7 +659,7 @@ def main():
                     help=T("trim_backup=先自动备份当前时间线，再直接原地裁短当前时间线(默认，最常用)；new_compact=新建紧凑初剪时间线(不动原片)；inplace_copy=复制时间线在副本上裁短",
                            "trim_backup=duplicate current timeline as a backup, then trim it in place (default, recommended); new_compact=build a new compact timeline (original untouched); inplace_copy=duplicate timeline and trim the copy in place (keeps clip positions / BGM sync)"))
     ap.add_argument("--dry-run", action="store_true", help=T("只分析并出 CSV 报告，完全不修改达芬奇", "Analyze only and write a CSV report; never modify Resolve timelines"))
-    ap.add_argument("--yes", action="store_true", help=T("确认执行非 dry-run 操作（命令行非交互调用时需要）", "Confirm non-dry-run writes (required for non-interactive CLI use)"))
+    ap.add_argument("--yes", action="store_true", help=T("强制覆盖安全拦截（仅用于确认后强制执行 inplace 模式或跳过二次裁切警告，不建议常规使用）", "Override safety blocks (force inplace mode or bypass already-trimmed warning; not recommended for normal use)"))
     ap.add_argument("--folder", type=str, default="", help=T("指定素材文件夹离线分析（不连接达芬奇时间线）", "Analyze a footage folder offline (does not connect to a Resolve timeline)"))
     ap.add_argument("--workers", type=int, default=2, help=T("并行读取陀螺仪线程数，默认2（机械硬盘寻道最优）", "Parallel threads for gyro reading, default 2 (best for HDD seek patterns)"))
     ap.add_argument("--lead-in", type=float, default=0.6, help=T("运镜开始后入点往里走的秒数（默认0.6）", "Seconds to inset the in-point after motion starts (default 0.6)"))
@@ -769,7 +770,7 @@ def main():
                    "no_gyro": "No gyro (untrimmed)", "missing_file": "Missing file", "too_short": "Too short (kept)"}
                   if get_lang() == "en" else
                   {"motion": "运镜保留", "static": "定机位保留", "shaky_review": "需人工复核",
-                   "no_gyro": "无陀螺仪", "missing_file": "文件丢失", "too_short": "极短保留"})
+                   "no_gyro": "无陀螺仪(未裁)", "missing_file": "文件丢失", "too_short": "极短保留"})
 
     print(T(f"\n[分析完成] 用时 {t_analyze:.2f} 秒", f"\n[Analysis complete] Finished in {t_analyze:.2f}s"))
     print(T(f"  原始总时长：{orig_dur:.1f}s（{orig_dur/60:.1f} 分钟）",
