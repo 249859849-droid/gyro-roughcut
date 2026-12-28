@@ -1,6 +1,6 @@
 # GyroRoughCut — Detailed Usage Guide
 
-[English](USAGE.en.md) | [简体中文使用说明](USAGE.md) · [← Back to README](../README.md)
+[English](USAGE.en.md) | [简体中文使用说明](USAGE.md) · [← Back to English README](../README.en.md)
 
 ---
 

@@ -1,6 +1,6 @@
 # Frequently Asked Questions (FAQ)
 
-[English](FAQ.en.md) | [中文 FAQ](FAQ.md) · [← Back to README](../README.md)
+[English](FAQ.en.md) | [中文 FAQ](FAQ.md) · [← Back to English README](../README.en.md)
 
 ## What decision categories exist?
 

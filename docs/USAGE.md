@@ -1,6 +1,6 @@
 # 详细使用说明
 
-[简体中文](USAGE.md) | [English Usage Guide](USAGE.en.md) · [← 返回中文 README](../README.zh-CN.md) · [English README](../README.md)
+[简体中文](USAGE.md) | [English Usage Guide](USAGE.en.md) · [← 返回中文 README](../README.md)
 
 ## 0. 三句话原理
 

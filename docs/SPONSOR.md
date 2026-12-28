@@ -12,9 +12,9 @@ I built this tool to solve a real headache from my own event shooting with Sony 
 3. **Tell a friend** who shoots events, weddings, or Vlogs on a gimbal.
 
 ### About tipping (totally optional, never unlocks anything)
-Tips never unlock extra features and never change the MIT license. If you'd like to help offset some of the AI token cost, a voluntary WeChat Pay QR code is easy to find in three places:
+Tips never unlock extra features and never change the MIT license. If you'd like to help offset some of the AI token cost, a voluntary WeChat Pay QR code is available in the `donate-wechat.png` file:
 1. **Root of the repository / ZIP:** open `donate-wechat.png` directly (plain PNG, no special viewer needed).
-2. **Homepage README:** the [Support the project](../README.md#support-the-project) section shows the QR code inline.
+2. **Support section links:** [English README — Support the project](../README.en.md#support-the-project) · [中文 README — 支持这个项目](../README.md#支持这个项目)
 3. **Bottom of the Usage Guide:** [English Usage Guide — Support](USAGE.en.md#support) · [中文使用说明 — 文末支持](USAGE.md#support)
 
 Thank you, and I hope the tool genuinely saves you hours of editing.
@@ -35,7 +35,7 @@ Thank you, and I hope the tool genuinely saves you hours of editing.
 
 ### 关于打赏（随缘，量力而行）
 
-打赏完全自愿，不会解锁任何额外功能，也不会改变开源许可。微信赞赏码放在三个好找的位置，任选其一查看：
+打赏完全自愿，不会解锁任何额外功能，也不会改变开源许可。微信赞赏码统一放在 `donate-wechat.png` 图片文件里：
 1. **压缩包 / 仓库根目录**：直接双击 `donate-wechat.png`（通用 PNG 格式，本地解压后不用打开文档就能扫码）。
-2. **首页 README 支持小节**：中文说明见 [README.zh-CN.md 支持这个项目](../README.zh-CN.md#支持这个项目)。
+2. **首页支持小节**：中文说明见 [首页中文 README 支持这个项目](../README.md#支持这个项目)。
 3. **《使用说明》文末支持小节**：[中文使用说明 — 文末支持](USAGE.md#support) · [English Usage Guide — Support](USAGE.en.md#support)

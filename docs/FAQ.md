@@ -1,6 +1,6 @@
 # 常见问题
 
-[简体中文](FAQ.md) | [English FAQ](FAQ.en.md) · [← 返回中文 README](../README.zh-CN.md)
+[简体中文](FAQ.md) | [English FAQ](FAQ.en.md) · [← 返回中文 README](../README.md)
 
 ## 判定类别有哪些
 
