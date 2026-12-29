@@ -12,10 +12,11 @@ I built this tool to solve a real headache from my own event shooting with Sony 
 3. **Tell a friend** who shoots events, weddings, or Vlogs on a gimbal.
 
 ### About tipping (totally optional, never unlocks anything)
-Tips never unlock extra features and never change the MIT license. If you'd like to help offset some of the AI token cost, a voluntary WeChat Pay QR code is available in the `donate-wechat.png` file:
-1. **Root of the repository / ZIP:** open `donate-wechat.png` directly (plain PNG, no special viewer needed).
-2. **Support section links:** [English README — Support the project](../README.en.md#support-the-project) · [中文 README — 支持这个项目](../README.md#支持这个项目)
-3. **Bottom of the Usage Guide:** [English Usage Guide — Support](USAGE.en.md#support) · [中文使用说明 — 文末支持](USAGE.md#support)
+Tips never unlock extra features and never change the MIT license. If you'd like to help offset some of the AI token cost:
+- **Afdian (爱发电, recommended — supports Alipay / WeChat Pay, one-time or monthly):** [afdian.com/a/gyro_roughcut](https://afdian.com/a/gyro_roughcut) — tiers such as ¥6.6/month and ¥19.9/month, or any custom one-time amount.
+- **WeChat Pay QR code (backup):** open `donate-wechat.png` directly (plain PNG, no special viewer needed).
+- **Support section links:** [English README — Support the project](../README.en.md#support-the-project) · [中文 README — 支持这个项目](../README.md#支持这个项目)
+- **Bottom of the Usage Guide:** [English Usage Guide — Support](USAGE.en.md#support) · [中文使用说明 — 文末支持](USAGE.md#support)
 
 Thank you, and I hope the tool genuinely saves you hours of editing.
 
@@ -35,7 +36,8 @@ Thank you, and I hope the tool genuinely saves you hours of editing.
 
 ### 关于打赏（随缘，量力而行）
 
-打赏完全自愿，不会解锁任何额外功能，也不会改变开源许可。微信赞赏码统一放在 `donate-wechat.png` 图片文件里：
-1. **压缩包 / 仓库根目录**：直接双击 `donate-wechat.png`（通用 PNG 格式，本地解压后不用打开文档就能扫码）。
-2. **首页支持小节**：中文说明见 [首页中文 README 支持这个项目](../README.md#支持这个项目)。
-3. **《使用说明》文末支持小节**：[中文使用说明 — 文末支持](USAGE.md#support) · [English Usage Guide — Support](USAGE.en.md#support)
+打赏完全自愿，不会解锁任何额外功能，也不会改变开源许可。支持方式：
+- **爱发电（首选，支持微信/支付宝，可单次也可包月）**：[afdian.com/a/gyro_roughcut](https://afdian.com/a/gyro_roughcut) —— 有 6.6 元/月「请我喝杯咖啡」、19.9 元/月「更新通知 + 优先答疑」两档，也可以自选金额单次赞助。
+- **微信赞赏码（备用）**：统一放在 `donate-wechat.png` 图片文件里，直接双击这张图即可扫码（通用 PNG 格式，本地解压后不用打开文档就能扫）。
+- **首页支持小节**：中文说明见 [首页中文 README 支持这个项目](../README.md#支持这个项目)。
+- **《使用说明》文末支持小节**：[中文使用说明 — 文末支持](USAGE.md#support) · [English Usage Guide — Support](USAGE.en.md#support)

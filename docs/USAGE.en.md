@@ -248,12 +248,12 @@ GyroRoughCut is **100% free and open-source under the MIT license** — no paywa
 
 Here's the honest backstory: this little tool wasn't written by hand line-by-line — I built it together with AI coding assistants over countless late-night sessions of testing real gimbal footage, fixing edge cases, and debugging DaVinci Resolve and Jianying draft formats. All that back-and-forth burned through **roughly 300 million tokens** (a rough estimate, but a very real chunk of my AI subscription credits!).
 
-If this tool just saved you from spending an entire evening marking in/out points on 100 clips, and you feel like helping me **earn back a little of that token bill**, any small tip is hugely appreciated.
+If this tool just saved you from spending an entire evening marking in/out points on 100 clips, and you feel like helping me **earn back a little of that token bill**, any small tip is hugely appreciated — the easiest way is **[Afdian (爱发电)](https://afdian.com/a/gyro_roughcut)** (one-time or monthly, from ¥6.6/month).
 
 Thank you so much for your support, and I sincerely hope GyroRoughCut makes your editing life a little easier. 🙏
 
-**WeChat Pay (voluntary tip):**
+**Voluntary tips:**
+- **Preferred — Afdian (爱发电):** [https://afdian.com/a/gyro_roughcut](https://afdian.com/a/gyro_roughcut) — supports WeChat Pay / Alipay, one-time or monthly.
+- **Backup — WeChat Pay QR code:** open **`donate-wechat.png`** in the root of the ZIP / repository and scan it with WeChat.
 
-> **Outside mainland China / don't have WeChat Pay?** No worries at all — WeChat Pay tipping mainly works for users with a verified mainland WeChat account. If you can't use it, leaving a ⭐ **Star** on GitHub, or sharing your **camera model + recording mode + gyro hit rate** in [GitHub Issues](https://github.com/249859849-droid/gyro-roughcut/issues) is **just as appreciated** — and helps other filmmakers find and use the tool!
-
-> To tip with WeChat Pay: open **`donate-wechat.png`** in the root of the ZIP / repository and scan it with WeChat.
+> **Outside mainland China / don't have WeChat Pay or Alipay?** No worries at all. Leaving a ⭐ **Star** on GitHub, or sharing your **camera model + recording mode + gyro hit rate** in [GitHub Issues](https://github.com/249859849-droid/gyro-roughcut/issues) is **just as appreciated** — and helps other filmmakers find and use the tool!

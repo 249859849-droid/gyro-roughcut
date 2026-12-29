@@ -296,7 +296,7 @@ python3 src/jianying_gyro_roughcut.py "草稿名" --restore 20261228_093000 --ap
 
 - ⭐ 点个 **Star**，让更多用索尼拍活动 / Vlog 的朋友搜到它；
 - 🧪 在 [Issues](https://github.com/249859849-droid/gyro-roughcut/issues) 留下「相机型号 + 分辨率帧率 + 命中率」，真实的兼容反馈同样非常宝贵；
-- ☕ 想请作者喝杯咖啡、补贴开发烧掉的 Token 算力费（纯自愿）：微信赞赏码单独放在**压缩包根目录的 `donate-wechat.png`**（仓库根目录也有同名文件）——解压后直接双击这张图片即可扫码。不打赏随便用、随便改。
+- ☕ 想请作者喝杯咖啡、补贴开发烧掉的 Token 算力费（纯自愿）：首选 **[爱发电主页](https://afdian.com/a/gyro_roughcut)**（6.6 元/月「请我喝杯咖啡」、19.9 元/月「更新通知 + 优先答疑」，也可以自选金额单次赞助）；不想走平台的话，微信赞赏码单独放在**压缩包根目录的 `donate-wechat.png`**（仓库根目录也有同名文件）——解压后直接双击这张图片即可扫码。不打赏随便用、随便改。
 
 ## License
 
@@ -606,7 +606,7 @@ GyroRoughCut is **100% free and open source (MIT)** — no paywalls, no watermar
 
 - ⭐ Give it a **Star** on GitHub so more Sony gimbal shooters find it.
 - 🧪 Open an [Issue](https://github.com/249859849-droid/gyro-roughcut/issues) with your **camera model + resolution/frame rate + gyro hit rate** — real compatibility reports are equally valuable to the project.
-- ☕ If it saved you hours and you'd like to help cover the AI coding token bill (~300 million tokens burned while building it — voluntary, never required), open **`donate-wechat.png` in the root of the ZIP or repository** directly. Totally optional — no features are ever locked. If you don't have WeChat Pay, a ⭐ Star or a compatibility report in Issues is just as appreciated.
+- ☕ If it saved you hours and you'd like to help cover the AI coding token bill (~300 million tokens burned while building it — voluntary, never required), the easiest way is **[Afdian (爱发电)](https://afdian.com/a/gyro_roughcut)** — monthly tiers from ¥6.6, or any custom one-time amount. Prefer WeChat Pay? Open **`donate-wechat.png` in the root of the ZIP or repository** directly. Totally optional — no features are ever locked. A ⭐ Star or a compatibility report in Issues is just as appreciated.
 
 ## License
 
