@@ -12,9 +12,9 @@ Built for **Sony camera shooters** covering events, weddings, tours and Vlogs �
 
 Tested result (Sony A7S III, 4K 59.94fps, 115 clips): total duration **2225.8s → 500.2s kept (22.5%)**, 115/115 gyro hits, pure metadata reading took just **27–48 seconds**. It is a plain local program — deterministic Python, no AI models, no cloud.
 
-[![▶ 20-second demo: 115 clips auto rough-cut into a clean timeline](docs/media/demo-poster.jpg)](docs/media/demo.mp4)
+![▶ 20-second demo: 115 clips auto rough-cut into a clean timeline](docs/media/demo.gif)
 
-*▶ Click the image above to watch the 20-second demo video (DaVinci Resolve timeline: 115 clips trimmed automatically, ~5 MB).*
+*▶ Above is a 20-second looping demo GIF (115 clips trimmed automatically). Want the 1080p original? [Download demo.mp4 (5 MB)](https://github.com/249859849-droid/gyro-roughcut/raw/main/docs/media/demo.mp4).*
 
 ---
 

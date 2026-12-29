@@ -12,9 +12,9 @@
 
 实测（Sony A7S III，4K 59.94fps，115 条素材）：总时长 **2225.8 秒 → 初剪保留 500.2 秒（22.5%）**，115/115 命中陀螺仪，纯元数据读取仅 **27–48 秒**。它只是一个在本地跑的小程序，不调大模型、不联网。
 
-[![▶ 20 秒效果演示：115 条素材自动粗剪成干净时间线](docs/media/demo-poster.jpg)](docs/media/demo.mp4)
+![▶ 20 秒效果演示：115 条素材自动粗剪成干净时间线](docs/media/demo.gif)
 
-*▶ 点击上图观看 20 秒效果视频（DaVinci Resolve 时间线：115 条素材自动掐头去尾，约 5 MB）。*
+*▶ 上面是 20 秒自动循环演示 GIF（115 条素材自动掐头去尾）。想看 1080p 原片：[下载 demo.mp4（5 MB）](https://github.com/249859849-droid/gyro-roughcut/raw/main/docs/media/demo.mp4)。*
 
 ---
 
