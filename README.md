@@ -14,6 +14,10 @@
 
 实测（Sony A7S III，4K 59.94fps，115 条素材）：总时长 **2225.8 秒 → 初剪保留 500.2 秒（22.5%）**，115/115 命中陀螺仪，纯元数据读取仅 **27–48 秒**。它只是一个在本地跑的小程序，不调大模型、不联网。
 
+[![▶ 20 秒效果演示：115 条素材自动粗剪成干净时间线](docs/media/demo-poster.jpg)](docs/media/demo.mp4)
+
+*▶ 点击上图观看 20 秒效果视频（DaVinci Resolve 时间线：115 条素材自动掐头去尾，约 5 MB）。*
+
 ---
 
 ## 支持什么相机？（买定离手前先看这段）
@@ -321,6 +325,10 @@ python3 src/jianying_gyro_roughcut.py "草稿名" --restore 20261228_093000 --ap
 Built for **Sony camera shooters** covering events, weddings, tours and Vlogs — especially gimbal footage, where smooth start/stop camera moves show up cleanly in gyroscope data. Tripod shots work too (automatically keeps the calmest 4–6s in the middle).
 
 Tested result (Sony A7S III, 4K 59.94fps, 115 clips): total duration **2225.8s → 500.2s kept (22.5%)**, 115/115 gyro hits, pure metadata reading took just **27–48 seconds**. It is a plain local program — deterministic Python, no AI models, no cloud.
+
+[![▶ 20-second demo: 115 clips auto rough-cut into a clean timeline](docs/media/demo-poster.jpg)](docs/media/demo.mp4)
+
+*▶ Click the image above to watch the 20-second demo video (DaVinci Resolve timeline: 115 clips trimmed automatically, ~5 MB).*
 
 ---
 
